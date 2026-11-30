@@ -21,3 +21,6 @@ When a task depends on how the app behaves in production - an error users hit, a
 
 ## Database
 database interface : src\interfaces\database.ts
+
+## Order
+Only the notification system uses Firebase FCM and Novu; everything else should be stored on Supabase.

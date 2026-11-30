@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 import { Timestamp } from 'firebase-admin/firestore';
 import {
   AccountRole,
@@ -93,7 +93,7 @@ export class AppointmentsService {
   ) {}
 
   async create(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     request: CreateAppointmentRequest,
   ): Promise<{ id: string; status: AppointmentStatus }> {
     if (
@@ -318,7 +318,7 @@ export class AppointmentsService {
   }
 
   async listMine(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<PatientAppointmentView[]> {
     const firestore = this.firebase.getFirestore();
     const patientSnapshot = await firestore
@@ -474,7 +474,7 @@ export class AppointmentsService {
   }
 
   async getMine(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<PatientAppointmentView> {
     const appointments = await this.listMine(firebaseUser);
@@ -511,7 +511,7 @@ export class AppointmentsService {
   }
 
   async listDoctor(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<DoctorAppointmentView[]> {
     const doctorProfileId = await this.resolveDoctorProfileId(firebaseUser.uid);
     const firestore = this.firebase.getFirestore();
@@ -593,7 +593,7 @@ export class AppointmentsService {
   }
 
   async updateStatus(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
     status: AppointmentStatus,
   ): Promise<{ id: string; status: AppointmentStatus }> {
@@ -631,7 +631,7 @@ export class AppointmentsService {
   }
 
   async listMineV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<PatientAppointmentView[]> {
     const firestore = this.firebase.getFirestore();
     const patientSnapshot = await firestore
@@ -695,7 +695,7 @@ export class AppointmentsService {
   }
 
   async listDoctorV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<DoctorAppointmentView[]> {
     const doctorProfileId = await this.resolveDoctorProfileId(firebaseUser.uid);
     const firestore = this.firebase.getFirestore();
@@ -869,7 +869,7 @@ export class AppointmentsService {
   }
 
   async getMineV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<PatientAppointmentView> {
     const appointments = await this.listMine(firebaseUser);
@@ -879,7 +879,7 @@ export class AppointmentsService {
   }
 
   async updateStatusV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
     status: AppointmentStatus,
   ): Promise<{ id: string; status: AppointmentStatus }> {
@@ -917,7 +917,7 @@ export class AppointmentsService {
   }
 
   async createV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     request: CreateAppointmentRequest,
   ): Promise<{ id: string; status: AppointmentStatus }> {
     if (

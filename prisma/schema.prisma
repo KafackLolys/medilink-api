@@ -1,0 +1,730 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider          = "postgresql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+enum UserRole {
+  patient
+  doctor
+  admin
+}
+
+enum AccountStatus {
+  active
+  pending
+  suspended
+  deleted
+}
+
+enum Gender {
+  female
+  male
+  non_binary
+  undisclosed
+}
+
+enum BloodType {
+  a_positive
+  a_negative
+  b_positive
+  b_negative
+  ab_positive
+  ab_negative
+  o_positive
+  o_negative
+  unknown
+}
+
+enum DoctorVerificationStatus {
+  pending
+  verified
+  rejected
+  suspended
+}
+
+enum VerificationDocumentStatus {
+  pending
+  approved
+  rejected
+}
+
+enum ConsultationMode {
+  home
+  teleconsultation
+}
+
+enum NeedPriority {
+  routine
+  urgent
+  emergency
+}
+
+enum NeedStatus {
+  draft
+  published
+  awaiting_proposals
+  proposals_received
+  appointment_confirmed
+  closed
+  cancelled
+}
+
+enum ProposalStatus {
+  sent
+  pending
+  accepted
+  rejected
+  expired
+  cancelled
+}
+
+enum AppointmentStatus {
+  pending_confirmation
+  confirmed
+  completed
+  cancelled
+  rejected
+  no_show
+}
+
+enum Weekday {
+  monday
+  tuesday
+  wednesday
+  thursday
+  friday
+  saturday
+  sunday
+}
+
+enum MedicalDocumentType {
+  prescription
+  lab_result
+  medical_report
+  imaging
+  medical_license
+  medical_degree
+  identity_document
+  other
+}
+
+enum MedicalConditionStatus {
+  active
+  controlled
+  inactive
+}
+
+enum NotificationType {
+  relevant_need
+  proposal_received
+  proposal_accepted
+  appointment_updated
+  new_message
+  system
+}
+
+enum NotificationPreferenceType {
+  relevant_needs
+  appointments
+  messages
+  newsletter
+}
+
+enum NotificationPlatform {
+  web
+  mobile
+}
+
+enum NotificationPushProvider {
+  firebase
+  novu
+}
+
+model User {
+  id                 String        @id // Firebase Authentication UID retained as the application user ID.
+  firstName          String
+  lastName           String
+  role               UserRole
+  status             AccountStatus
+  email              String?       @unique
+  phone              String?
+  specialty          String?
+  registrationNumber String?
+  emailVerified      Boolean       @default(false)
+  phoneVerified      Boolean       @default(false)
+  lastLoginAt        DateTime?
+  photoPath          String? // Used by the current API for private profile photos.
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  patientProfile                 PatientProfile?
+  doctorProfile                  DoctorProfile?
+  addresses                      Address[]
+  ownedNeeds                     MedicalNeed[]                @relation("NeedOwner")
+  medicalDocuments               MedicalDocument[]            @relation("DocumentOwner")
+  sentMessages                   Message[]                    @relation("MessageSender")
+  receivedMessages               Message[]                    @relation("MessageReceiver")
+  notifications                  Notification[]               @relation("NotificationRecipient")
+  sentNotifications              Notification[]               @relation("NotificationSender")
+  notificationPreferences        NotificationPreference[]
+  notificationDevices            NotificationDevice[]
+  reviewedDoctorVerificationDocs DoctorVerificationDocument[] @relation("VerificationReviewer")
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model PatientProfile {
+  id                    String    @id @default(cuid())
+  userId                String    @unique
+  fullName              String
+  dateOfBirth           DateTime?
+  gender                Gender
+  bloodType             BloodType
+  primaryAddressId      String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user           User               @relation(fields: [userId], references: [id])
+  primaryAddress Address?           @relation("PatientPrimaryAddress", fields: [primaryAddressId], references: [id], onDelete: SetNull)
+  needs          MedicalNeed[]
+  appointments   Appointment[]
+  conversations  Conversation[]
+  conditions     PatientCondition[]
+  reviews        Review[]
+
+  @@index([primaryAddressId])
+  @@map("patient_profiles")
+}
+
+model DoctorProfile {
+  id                                String                   @id @default(cuid())
+  userId                            String                   @unique
+  fullName                          String
+  registrationNumber                String
+  bio                               String
+  yearsOfExperience                 Int
+  consultationFee                   Float
+  currency                          String
+  defaultAppointmentDurationMinutes Int
+  professionalAddress               String?
+  verificationStatus                DoctorVerificationStatus
+  verifiedAt                        DateTime?
+  createdAt                         DateTime                 @default(now())
+  updatedAt                         DateTime                 @updatedAt
+
+  user                  User                         @relation(fields: [userId], references: [id])
+  specialties           DoctorSpecialty[]
+  qualifications        DoctorQualification[]
+  consultationModes     DoctorConsultationMode[]
+  serviceAreas          DoctorServiceArea[]
+  verificationDocuments DoctorVerificationDocument[]
+  proposals             DoctorProposal[]
+  appointments          Appointment[]
+  weeklyAvailabilities  DoctorWeeklyAvailability[]
+  blockedDates          DoctorBlockedDate[]
+  conversations         Conversation[]
+  reviews               Review[]
+
+  @@index([verificationStatus])
+  @@map("doctor_profiles")
+}
+
+model Specialty {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  doctors DoctorSpecialty[]
+  needs   MedicalNeed[]
+
+  @@map("specialties")
+}
+
+model DoctorSpecialty {
+  doctorProfileId String
+  specialtyId     String
+  isPrimary       Boolean @default(false)
+
+  doctor    DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+  specialty Specialty     @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+
+  @@id([doctorProfileId, specialtyId])
+  @@index([specialtyId, isPrimary])
+  @@map("doctor_specialties")
+}
+
+model DoctorQualification {
+  id              String   @id @default(cuid())
+  doctorProfileId String
+  title           String
+  institution     String
+  yearAwarded     Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  doctor DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+
+  @@index([doctorProfileId])
+  @@map("doctor_qualifications")
+}
+
+model DoctorConsultationMode {
+  doctorProfileId String
+  mode            ConsultationMode
+
+  doctor DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+
+  @@id([doctorProfileId, mode])
+  @@map("doctor_consultation_modes")
+}
+
+model City {
+  id          String   @id @default(cuid())
+  name        String
+  countryCode String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  districts District[]
+  addresses Address[]
+
+  @@unique([name, countryCode])
+  @@map("cities")
+}
+
+model District {
+  id              String   @id @default(cuid())
+  cityId          String
+  name            String
+  centerLatitude  Float?
+  centerLongitude Float?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  city         City                @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  addresses    Address[]
+  serviceAreas DoctorServiceArea[]
+
+  @@unique([cityId, name])
+  @@map("districts")
+}
+
+model Address {
+  id          String   @id @default(cuid())
+  userId      String
+  cityId      String
+  districtId  String
+  label       String?
+  addressLine String?
+  latitude    Float?
+  longitude   Float?
+  isPrimary   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  city               City             @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  district           District         @relation(fields: [districtId], references: [id], onDelete: Restrict)
+  primaryForPatients PatientProfile[] @relation("PatientPrimaryAddress")
+  appointments       Appointment[]
+
+  @@index([userId, isPrimary])
+  @@index([cityId, districtId])
+  @@map("addresses")
+}
+
+model DoctorServiceArea {
+  id                String   @id @default(cuid())
+  doctorProfileId   String
+  districtId        String
+  radiusKm          Float
+  maximumDistanceKm Float
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  doctor   DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+  district District      @relation(fields: [districtId], references: [id], onDelete: Restrict)
+
+  @@unique([doctorProfileId, districtId])
+  @@map("doctor_service_areas")
+}
+
+model MedicalNeed {
+  id                  String           @id @default(cuid())
+  ownerUserId         String
+  patientProfileId    String?
+  specialtyId         String?
+  specialty           String
+  city                String
+  district            String
+  title               String
+  description         String
+  symptoms            String[]
+  durationDescription String?
+  priority            NeedPriority
+  consultationMode    ConsultationMode
+  status              NeedStatus
+  availableFrom       DateTime?
+  privateAddress      String?
+  publishedAt         DateTime?
+  consentAt           DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  owner          User             @relation("NeedOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  patientProfile PatientProfile?  @relation(fields: [patientProfileId], references: [id], onDelete: SetNull)
+  specialtyRef   Specialty?       @relation(fields: [specialtyId], references: [id], onDelete: SetNull)
+  attachments    NeedAttachment[]
+  needSymptoms   NeedSymptom[]
+  documents      NeedDocument[]
+  proposals      DoctorProposal[]
+  appointments   Appointment[]
+  conversations  Conversation[]
+
+  @@index([ownerUserId, status, createdAt])
+  @@index([specialtyId, status, city, district])
+  @@index([status, priority, publishedAt])
+  @@map("medical_needs")
+}
+
+model NeedAttachment {
+  id          String   @id @default(cuid())
+  needId      String
+  fileName    String
+  storageUrl  String
+  storagePath String
+  mimeType    String
+  sizeBytes   Int
+  uploadedAt  DateTime
+
+  need MedicalNeed @relation(fields: [needId], references: [id], onDelete: Cascade)
+
+  @@index([needId])
+  @@map("need_attachments")
+}
+
+model Symptom {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  needs NeedSymptom[]
+
+  @@map("symptoms")
+}
+
+model NeedSymptom {
+  needId    String
+  symptomId String
+
+  need    MedicalNeed @relation(fields: [needId], references: [id], onDelete: Cascade)
+  symptom Symptom     @relation(fields: [symptomId], references: [id], onDelete: Cascade)
+
+  @@id([needId, symptomId])
+  @@map("need_symptoms")
+}
+
+model MedicalDocument {
+  id          String              @id @default(cuid())
+  ownerUserId String
+  type        MedicalDocumentType
+  fileName    String
+  storageKey  String
+  mimeType    String
+  sizeBytes   Int
+  uploadedAt  DateTime
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  owner             User                         @relation("DocumentOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  needLinks         NeedDocument[]
+  verificationLinks DoctorVerificationDocument[]
+
+  @@index([ownerUserId, uploadedAt])
+  @@map("medical_documents")
+}
+
+model NeedDocument {
+  needId            String
+  documentId        String
+  sharedWithDoctors Boolean   @default(false)
+  sharedAt          DateTime?
+
+  need     MedicalNeed     @relation(fields: [needId], references: [id], onDelete: Cascade)
+  document MedicalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([needId, documentId])
+  @@map("need_documents")
+}
+
+model DoctorVerificationDocument {
+  doctorProfileId String
+  documentId      String
+  status          VerificationDocumentStatus
+  reviewedAt      DateTime?
+  reviewerUserId  String?
+  rejectionReason String?
+
+  doctor   DoctorProfile   @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+  document MedicalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  reviewer User?           @relation("VerificationReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
+
+  @@id([doctorProfileId, documentId])
+  @@index([status, reviewedAt])
+  @@map("doctor_verification_documents")
+}
+
+model DoctorProposal {
+  id                    String           @id @default(cuid())
+  needId                String
+  doctorProfileId       String
+  status                ProposalStatus
+  message               String
+  proposedAt            DateTime
+  proposedAppointmentAt DateTime?
+  consultationMode      ConsultationMode
+  fee                   Float
+  currency              String
+  patientResponse       String?
+  respondedAt           DateTime?
+  expiresAt             DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  need        MedicalNeed   @relation(fields: [needId], references: [id], onDelete: Restrict)
+  doctor      DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
+  appointment Appointment?
+
+  @@unique([needId, doctorProfileId])
+  @@index([doctorProfileId, status, proposedAt])
+  @@index([needId, status])
+  @@map("doctor_proposals")
+}
+
+model Appointment {
+  id                 String            @id @default(cuid())
+  patientProfileId   String
+  doctorProfileId    String
+  needId             String?
+  proposalId         String?           @unique
+  status             AppointmentStatus
+  consultationMode   ConsultationMode
+  scheduledAt        DateTime
+  durationMinutes    Int
+  fee                Float
+  currency           String
+  addressId          String?
+  cancellationReason String?
+  completedAt        DateTime?
+  reason             String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  patient  PatientProfile  @relation(fields: [patientProfileId], references: [id], onDelete: Restrict)
+  doctor   DoctorProfile   @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
+  need     MedicalNeed?    @relation(fields: [needId], references: [id], onDelete: SetNull)
+  proposal DoctorProposal? @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+  address  Address?        @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  review   Review?
+
+  @@index([patientProfileId, scheduledAt, status])
+  @@index([doctorProfileId, scheduledAt, status])
+  @@map("appointments")
+}
+
+model DoctorWeeklyAvailability {
+  id              String   @id @default(cuid())
+  doctorProfileId String
+  weekday         Weekday
+  isAvailable     Boolean
+  startTime       String
+  endTime         String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  doctor DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+
+  @@index([doctorProfileId, weekday, isAvailable])
+  @@map("doctor_weekly_availabilities")
+}
+
+model DoctorBlockedDate {
+  id              String   @id @default(cuid())
+  doctorProfileId String
+  date            DateTime @db.Date
+  reason          String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  doctor DoctorProfile @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorProfileId, date])
+  @@map("doctor_blocked_dates")
+}
+
+model Conversation {
+  id               String    @id @default(cuid())
+  patientProfileId String
+  doctorProfileId  String
+  needId           String?
+  lastMessageAt    DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  patient       PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Restrict)
+  doctor        DoctorProfile  @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
+  need          MedicalNeed?   @relation(fields: [needId], references: [id], onDelete: SetNull)
+  messages      Message[]
+  notifications Notification[]
+
+  @@index([patientProfileId, lastMessageAt])
+  @@index([doctorProfileId, lastMessageAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String    @id @default(cuid())
+  conversationId String
+  senderUserId   String
+  receiverUserId String
+  body           String
+  sentAt         DateTime  @default(now())
+  readAt         DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("MessageSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  receiver     User         @relation("MessageReceiver", fields: [receiverUserId], references: [id], onDelete: Restrict)
+
+  @@index([conversationId, sentAt])
+  @@index([receiverUserId, readAt, sentAt])
+  @@map("messages")
+}
+
+model Notification {
+  id             String           @id @default(cuid())
+  userId         String
+  type           NotificationType
+  title          String
+  body           String
+  targetUrl      String?
+  conversationId String?
+  senderUserId   String?
+  readAt         DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  recipient    User          @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  sender       User?         @relation("NotificationSender", fields: [senderUserId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id        String                     @id @default(cuid())
+  userId    String
+  type      NotificationPreferenceType
+  isEnabled Boolean
+  createdAt DateTime                   @default(now())
+  updatedAt DateTime                   @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@map("notification_preferences")
+}
+
+// Operational entity required by the API's FCM/Novu device registration.
+// It is not currently declared in src/interfaces/database.ts.
+model NotificationDevice {
+  id           String                   @id @default(cuid())
+  deviceId     String
+  userId       String
+  platform     NotificationPlatform
+  token        String                   @unique
+  userAgent    String?
+  pushProvider NotificationPushProvider @default(firebase)
+  lastUsedAt   DateTime                 @default(now())
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId, pushProvider, lastUsedAt])
+  @@map("notification_devices")
+}
+
+model MedicalCondition {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  patients PatientCondition[]
+
+  @@map("medical_conditions")
+}
+
+model PatientCondition {
+  id                 String                 @id @default(cuid())
+  patientProfileId   String
+  medicalConditionId String
+  status             MedicalConditionStatus
+  diagnosedAt        DateTime?
+  notes              String?
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  patient   PatientProfile   @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
+  condition MedicalCondition @relation(fields: [medicalConditionId], references: [id], onDelete: Restrict)
+
+  @@unique([patientProfileId, medicalConditionId])
+  @@map("patient_conditions")
+}
+
+model Review {
+  id               String   @id @default(cuid())
+  appointmentId    String   @unique
+  patientProfileId String
+  doctorProfileId  String
+  rating           Int
+  comment          String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  appointment Appointment    @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  patient     PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Restrict)
+  doctor      DoctorProfile  @relation(fields: [doctorProfileId], references: [id], onDelete: Restrict)
+
+  @@index([doctorProfileId, createdAt])
+  @@map("reviews")
+}
+
+/// Transitional PostgreSQL document store used by the compatibility layer while
+/// existing REST services are moved from Firestore semantics to Prisma models.
+model LegacyDocument {
+  id             String   @id
+  collectionPath String
+  data           Json
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([collectionPath])
+  @@map("legacy_documents")
+}

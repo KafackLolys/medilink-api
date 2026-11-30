@@ -2,6 +2,7 @@ import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect,
 import type { Server, Socket } from 'socket.io';
 import { AccountStatus, type User } from '../interfaces/database';
 import { FirebaseService } from '../firebase/firebase.service';
+import { SupabaseAuthService } from '../firebase/supabase-auth.service';
 import { MessagesService } from './messages.service';
 
 type AuthenticatedSocket = Socket & { data: { userId?: string } };
@@ -9,20 +10,43 @@ type AuthenticatedSocket = Socket & { data: { userId?: string } };
 @WebSocketGateway({ cors: { origin: true, credentials: true }, transports: ['websocket', 'polling'] })
 export class MessagesGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server!: Server;
-  constructor(private readonly firebase: FirebaseService, private readonly messages: MessagesService) { }
+  constructor(
+    private readonly firebase: FirebaseService,
+    private readonly supabaseAuth: SupabaseAuthService,
+    private readonly messages: MessagesService,
+  ) { }
 
   async handleConnection(client: AuthenticatedSocket): Promise<void> {
     try {
       const token = client.handshake.auth?.token;
       if (typeof token !== 'string' || !token.trim()) { client.disconnect(true); return; }
-      const decoded = await this.firebase.getAuth().verifyIdToken(token, true);
-      const snapshot = await this.firebase.getFirestore().collection('users').doc(decoded.uid).get();
+      let userId: string;
+      {
+        const identity = await this.supabaseAuth.getUser(token);
+        const users = this.firebase.getFirestore().collection('users');
+        let snapshot = await users.doc(identity.id).get();
+        if (!snapshot.exists) {
+          const mapped = await users.where('supabaseUserId', '==', identity.id).limit(2).get();
+          if (mapped.size > 1) { client.disconnect(true); return; }
+          snapshot = mapped.docs[0] ?? snapshot;
+        }
+        if (!snapshot.exists && identity.email) {
+          const matches = await users.where('email', '==', identity.email.toLowerCase()).limit(2).get();
+          if (matches.size > 1) { client.disconnect(true); return; }
+          snapshot = matches.docs[0] ?? snapshot;
+        }
+        if (!snapshot.exists) { client.disconnect(true); return; }
+        const appUser = snapshot.data() as User & { supabaseUserId?: string };
+        userId = appUser.id;
+        if (appUser.supabaseUserId !== identity.id) await snapshot.ref.update({ supabaseUserId: identity.id });
+      }
+      const snapshot = await this.firebase.getFirestore().collection('users').doc(userId).get();
       if (!snapshot.exists) { client.disconnect(true); return; }
       const user = snapshot.data() as User;
       if (user.status === AccountStatus.SUSPENDED || user.status === AccountStatus.DELETED) { client.disconnect(true); return; }
-      client.data.userId = decoded.uid;
-      await client.join(this.userRoom(decoded.uid));
-      client.emit('connection:ready', { userId: decoded.uid });
+      client.data.userId = userId;
+      await client.join(this.userRoom(userId));
+      client.emit('connection:ready', { userId });
     } catch { client.disconnect(true); }
   }
 

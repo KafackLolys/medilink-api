@@ -58,6 +58,10 @@ describe('NovuService', () => {
           appointmentId: 'appointment-123',
         }),
         overrides: {
+          fcm: {
+            type: 'data',
+            android: { priority: 'high' },
+          },
           providers: {
             fcm: {
               type: 'data',
@@ -65,7 +69,15 @@ describe('NovuService', () => {
             },
           },
           steps: {
-            push-step_st_h4qGirKoNRjylvaW: {
+            'push-step_st_h4qGirKoNRjylvaW': {
+              providers: {
+                fcm: {
+                  type: 'data',
+                  android: { priority: 'high' },
+                },
+              },
+            },
+            'push-step_st_h4qHPOmeP9rufuNU': {
               providers: {
                 fcm: {
                   type: 'data',

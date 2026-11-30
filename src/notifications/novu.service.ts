@@ -1,5 +1,5 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 
 export interface NovuNotificationEvent {
   notificationId: string;
@@ -125,7 +125,7 @@ export class NovuService {
 
   private async ensureSubscriber(
     subscriberId: string,
-    profile?: DecodedIdToken,
+    profile?: AuthenticatedSupabaseUser,
   ): Promise<void> {
     const subscriberPath = `/v1/subscribers/${encodeURIComponent(subscriberId)}`;
     try {
@@ -168,7 +168,7 @@ export class NovuService {
   async syncSubscriberDeviceTokens(
     subscriberId: string,
     deviceTokens: string[],
-    profile?: DecodedIdToken,
+    profile?: AuthenticatedSupabaseUser,
   ): Promise<void> {
     this.assertConfigured();
     const uniqueTokens = [...new Set(deviceTokens.filter(Boolean))];
@@ -241,6 +241,14 @@ export class NovuService {
         // then lets Flutter's background handler choose the category icon
         // instead of displaying an automatic notification with the app icon.
         overrides: {
+          // Backward compatibility for self-hosted Novu versions that still
+          // read the legacy provider override instead of `providers.fcm`.
+          fcm: {
+            type: 'data',
+            android: {
+              priority: 'high',
+            },
+          },
           // Keep the workflow-wide default, and explicitly target the Push
           // step used by the MediLink workflow. Some self-hosted Novu versions
           // apply provider payload overrides only at step scope.
@@ -254,6 +262,16 @@ export class NovuService {
           },
           steps: {
             'push-step_st_h4qGirKoNRjylvaW': {
+              providers: {
+                fcm: {
+                  type: 'data',
+                  android: {
+                    priority: 'high',
+                  },
+                },
+              },
+            },
+            'push-step_st_h4qHPOmeP9rufuNU': {
               providers: {
                 fcm: {
                   type: 'data',

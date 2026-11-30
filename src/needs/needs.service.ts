@@ -7,7 +7,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 import { Timestamp } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -212,7 +212,7 @@ export class NeedsService {
   ) {}
 
   async listForDoctor(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     filters: DoctorNeedFilters,
   ): Promise<PaginatedDoctorNeeds> {
     await this.getVerifiedDoctor(firebaseUser.uid);
@@ -368,7 +368,7 @@ export class NeedsService {
   }
 
   async getForDoctor(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<DoctorNeedDetail> {
     await this.getVerifiedDoctor(firebaseUser.uid);
@@ -443,7 +443,7 @@ export class NeedsService {
   }
 
   async createProposal(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     needId: string,
     request: CreateProposalRequest,
   ): Promise<{ id: string }> {
@@ -565,7 +565,7 @@ export class NeedsService {
   }
 
   async listProposalsForDoctor(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     filters: DoctorProposalFilters,
   ): Promise<PaginatedDoctorProposals> {
     const doctor = await this.getVerifiedDoctor(firebaseUser.uid);
@@ -666,7 +666,7 @@ export class NeedsService {
   }
 
   async cancelProposal(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     proposalId: string,
   ): Promise<{ id: string; status: ProposalStatus }> {
     const doctor = await this.getVerifiedDoctor(firebaseUser.uid);
@@ -695,7 +695,7 @@ export class NeedsService {
     return { id: proposal.id || snapshot.id, status: ProposalStatus.CANCELLED };
   }
 
-  async listMine(firebaseUser: DecodedIdToken): Promise<PatientNeedListItem[]> {
+  async listMine(firebaseUser: AuthenticatedSupabaseUser): Promise<PatientNeedListItem[]> {
     const firestore = this.firebase.getFirestore();
     const snapshot = await firestore
       .collection('medicalNeeds')
@@ -733,7 +733,7 @@ export class NeedsService {
   }
 
   async listPatientProposals(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     needId: string,
   ): Promise<{ items: PatientProposalView[] }> {
     const firestore = this.firebase.getFirestore();
@@ -798,7 +798,7 @@ export class NeedsService {
   }
 
   async acceptPatientProposal(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     needId: string,
     proposalId: string,
   ): Promise<{ proposalId: string; appointmentId: string }> {
@@ -1056,7 +1056,7 @@ export class NeedsService {
   }
 
   async getMine(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<PatientNeedDetail> {
     const firestore = this.firebase.getFirestore();
@@ -1108,7 +1108,7 @@ export class NeedsService {
   }
 
   async update(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
     request: UpdateNeedRequest,
   ): Promise<PatientNeedDetail> {
@@ -1147,7 +1147,7 @@ export class NeedsService {
   }
 
   async create(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     serializedRequest: string,
     files: UploadedNeedFile[],
   ): Promise<PatientNeedListItem> {
@@ -1257,7 +1257,7 @@ export class NeedsService {
     }
   }
 
-  async close(firebaseUser: DecodedIdToken, id: string): Promise<void> {
+  async close(firebaseUser: AuthenticatedSupabaseUser, id: string): Promise<void> {
     const needRef = this.firebase
       .getFirestore()
       .collection('medicalNeeds')
@@ -1285,7 +1285,7 @@ export class NeedsService {
     });
   }
 
-  async remove(firebaseUser: DecodedIdToken, id: string): Promise<void> {
+  async remove(firebaseUser: AuthenticatedSupabaseUser, id: string): Promise<void> {
     const firestore = this.firebase.getFirestore();
     const needRef = firestore.collection('medicalNeeds').doc(id);
     const snapshot = await needRef.get();
@@ -1687,7 +1687,7 @@ export class NeedsService {
   }
 
   async listMineV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<PatientNeedListItem[]> {
     const firestore = this.firebase.getFirestore();
     const snapshot = await firestore
@@ -1726,7 +1726,7 @@ export class NeedsService {
   }
 
   async listForDoctorV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     filters: DoctorNeedFilters,
   ): Promise<PaginatedDoctorNeeds> {
     await this.getVerifiedDoctor(firebaseUser.uid);
@@ -1882,7 +1882,7 @@ export class NeedsService {
   }
 
   async listProposalsForDoctorV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     filters: DoctorProposalFilters,
   ): Promise<PaginatedDoctorProposals> {
     const doctor = await this.getVerifiedDoctor(firebaseUser.uid);
@@ -1983,7 +1983,7 @@ export class NeedsService {
   }
 
   async getForDoctorV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<DoctorNeedDetail> {
     await this.getVerifiedDoctor(firebaseUser.uid);
@@ -2058,7 +2058,7 @@ export class NeedsService {
   }
 
   async createProposalV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     needId: string,
     request: CreateProposalRequest,
   ): Promise<{ id: string }> {
@@ -2167,7 +2167,7 @@ export class NeedsService {
   }
 
   async cancelProposalV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     proposalId: string,
   ): Promise<{ id: string; status: ProposalStatus }> {
     const doctor = await this.getVerifiedDoctor(firebaseUser.uid);
@@ -2197,7 +2197,7 @@ export class NeedsService {
   }
 
   async listPatientProposalsV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     needId: string,
   ): Promise<{ items: PatientProposalView[] }> {
     const firestore = this.firebase.getFirestore();
@@ -2262,7 +2262,7 @@ export class NeedsService {
   }
 
   async acceptPatientProposalV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     needId: string,
     proposalId: string,
   ): Promise<{ proposalId: string; appointmentId: string }> {
@@ -2578,7 +2578,7 @@ export class NeedsService {
   }
 
   async getMineV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<PatientNeedDetail> {
     const firestore = this.firebase.getFirestore();
@@ -2630,7 +2630,7 @@ export class NeedsService {
   }
 
   async updateV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
     request: UpdateNeedRequest,
   ): Promise<PatientNeedDetail> {
@@ -2669,7 +2669,7 @@ export class NeedsService {
   }
 
   async createV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     serializedRequest: string,
     files: UploadedNeedFile[],
   ): Promise<PatientNeedListItem> {
@@ -2779,7 +2779,7 @@ export class NeedsService {
     }
   }
 
-  async closeV2(firebaseUser: DecodedIdToken, id: string): Promise<void> {
+  async closeV2(firebaseUser: AuthenticatedSupabaseUser, id: string): Promise<void> {
     const needRef = this.firebase
       .getFirestore()
       .collection('medicalNeeds')
@@ -2807,7 +2807,7 @@ export class NeedsService {
     });
   }
 
-  async removeV2(firebaseUser: DecodedIdToken, id: string): Promise<void> {
+  async removeV2(firebaseUser: AuthenticatedSupabaseUser, id: string): Promise<void> {
     const firestore = this.firebase.getFirestore();
     const needRef = firestore.collection('medicalNeeds').doc(id);
     const snapshot = await needRef.get();

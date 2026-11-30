@@ -30,9 +30,8 @@ const MAX_ADMIN_PROFILE_PHOTO_SIZE = 2 * 1024 * 1024;
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  // Google sign-in is authenticated by verifying the Firebase ID token inside the service.
-  // These endpoints must not use FirebaseAuthGuard because an unregistered Google UID
-  // intentionally has no Firestore users document yet.
+  // Google sign-in verifies a Firebase ID token or Supabase access token in the service.
+  // These endpoints allow new identities that do not yet have an application user row.
   @Post('google/status')
   @HttpCode(HttpStatus.OK)
   googleStatus(@Body() body: { idToken?: unknown }) {
@@ -87,7 +86,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(FirebaseAuthGuard)
   logout(@Req() request: AuthenticatedRequest) {
-    return this.authService.logout(request.firebaseUser);
+    return this.authService.logout(request.firebaseUser, request.authToken);
   }
 
   // V2 route copies
@@ -170,6 +169,6 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(FirebaseAuthGuard)
   logoutV2(@Req() request: AuthenticatedRequest) {
-    return this.authService.logoutV2(request.firebaseUser);
+    return this.authService.logoutV2(request.firebaseUser, request.authToken);
   }
 }

@@ -14,6 +14,7 @@ import {
   type User,
 } from '../interfaces/database';
 import { FirebaseService } from '../firebase/firebase.service';
+import { SupabaseAuthService } from '../firebase/supabase-auth.service';
 
 export interface AdminAccountsQuery {
   role?: string;
@@ -68,7 +69,10 @@ function toDate(value: unknown): Date | null {
 export class AdminService {
   private readonly logger = new Logger(AdminService.name);
 
-  constructor(private readonly firebase: FirebaseService) {}
+  constructor(
+    private readonly firebase: FirebaseService,
+    private readonly supabaseAuth: SupabaseAuthService,
+  ) {}
 
   // V2
   async listAccountsV2(query: AdminAccountsQuery): Promise<AdminAccountPage> {
@@ -164,24 +168,17 @@ export class AdminService {
 
     await userRef.update({ status, updatedAt: new Date() });
     try {
-      await this.firebase.getAuth().updateUser(id, {
-        disabled:
-          status === AccountStatus.SUSPENDED ||
-          status === AccountStatus.DELETED,
+      const authId = (user as User & { supabaseUserId?: string }).supabaseUserId ?? id;
+      await this.supabaseAuth.adminUpdateUser(authId, {
+        ban_duration: status === AccountStatus.SUSPENDED || status === AccountStatus.DELETED ? '876000h' : 'none',
       });
-      if (
-        status === AccountStatus.SUSPENDED ||
-        status === AccountStatus.DELETED
-      ) {
-        await this.firebase.getAuth().revokeRefreshTokens(id);
-      }
     } catch (error) {
       this.logger.error(
-        `Failed to synchronize Firebase Authentication status for account ${id}`,
+        `Failed to synchronize Supabase Auth status for account ${id}`,
         error instanceof Error ? error.stack : undefined,
       );
       throw new ServiceUnavailableException(
-        "Le statut du compte a été enregistré, mais Firebase Authentication n'a pas pu être synchronisé",
+        "Le statut du compte a été enregistré, mais Supabase Auth n'a pas pu être synchronisé",
       );
     }
     return { id, status };
@@ -209,9 +206,8 @@ export class AdminService {
           'emailVerified doit être un booléen pour les comptes patients',
         );
       }
-      await this.firebase.getAuth().updateUser(id, {
-        emailVerified: request.emailVerified,
-      });
+      const authId = (user as User & { supabaseUserId?: string }).supabaseUserId ?? id;
+      await this.supabaseAuth.adminUpdateUser(authId, { email_confirm: request.emailVerified });
       await userRef.update({
         emailVerified: request.emailVerified,
         updatedAt: new Date(),
@@ -283,27 +279,19 @@ export class AdminService {
 
     let uid: string;
     try {
-      const authUser = await this.firebase.getAuth().createUser({
-        email,
-        password: request.password,
-        displayName: `${firstName} ${lastName}`.trim(),
-        emailVerified: true,
-        disabled: false,
+      const authUser = await this.supabaseAuth.adminCreateUser(email, request.password, {
+        first_name: firstName, last_name: lastName, phone: request.phone?.trim() || '',
       });
-      uid = authUser.uid;
+      uid = authUser.id;
     } catch (error) {
       if (
         isRecord(error) &&
-        (error.code === 'auth/email-already-exists' ||
-          error.code === 'auth/invalid-email' ||
-          error.code === 'auth/weak-password')
+        (error.status === 409 || error.status === 400)
       ) {
-        if (error.code === 'auth/email-already-exists') {
+        if (error.status === 409) {
           throw new ConflictException('Un compte avec cet email existe déjà');
         }
-        throw new BadRequestException(
-          'Firebase a rejeté les détails du compte',
-        );
+        throw new BadRequestException('Supabase a rejeté les détails du compte');
       }
       throw error;
     }
@@ -330,14 +318,14 @@ export class AdminService {
       await userRef.create(user);
     } catch (error) {
       try {
-        await this.firebase.getAuth().deleteUser(uid);
+        await this.supabaseAuth.adminDeleteUser(uid);
       } catch (cleanupError) {
         this.logger.error(
-          `Failed to remove Firebase Auth account ${uid} after admin creation failure`,
+          `Failed to remove Supabase Auth account ${uid} after admin creation failure`,
           cleanupError instanceof Error ? cleanupError.stack : undefined,
         );
         throw new ServiceUnavailableException(
-          "La création de l'administrateur a échoué et le compte Firebase n'a pas pu être annulé",
+          "La création de l'administrateur a échoué et le compte Supabase n'a pas pu être annulé",
         );
       }
       throw error;
@@ -490,24 +478,17 @@ export class AdminService {
 
     await userRef.update({ status, updatedAt: new Date() });
     try {
-      await this.firebase.getAuth().updateUser(id, {
-        disabled:
-          status === AccountStatus.SUSPENDED ||
-          status === AccountStatus.DELETED,
+      const authId = (user as User & { supabaseUserId?: string }).supabaseUserId ?? id;
+      await this.supabaseAuth.adminUpdateUser(authId, {
+        ban_duration: status === AccountStatus.SUSPENDED || status === AccountStatus.DELETED ? '876000h' : 'none',
       });
-      if (
-        status === AccountStatus.SUSPENDED ||
-        status === AccountStatus.DELETED
-      ) {
-        await this.firebase.getAuth().revokeRefreshTokens(id);
-      }
     } catch (error) {
       this.logger.error(
-        `Failed to synchronize Firebase Authentication status for account ${id}`,
+        `Failed to synchronize Supabase Auth status for account ${id}`,
         error instanceof Error ? error.stack : undefined,
       );
       throw new ServiceUnavailableException(
-        "Le statut du compte a été enregistré, mais Firebase Authentication n'a pas pu être synchronisé",
+        "Le statut du compte a été enregistré, mais Supabase Auth n'a pas pu être synchronisé",
       );
     }
     return { id, status };
@@ -535,9 +516,8 @@ export class AdminService {
           'emailVerified doit être un booléen pour les comptes patients',
         );
       }
-      await this.firebase.getAuth().updateUser(id, {
-        emailVerified: request.emailVerified,
-      });
+      const authId = (user as User & { supabaseUserId?: string }).supabaseUserId ?? id;
+      await this.supabaseAuth.adminUpdateUser(authId, { email_confirm: request.emailVerified });
       await userRef.update({
         emailVerified: request.emailVerified,
         updatedAt: new Date(),
@@ -609,27 +589,19 @@ export class AdminService {
 
     let uid: string;
     try {
-      const authUser = await this.firebase.getAuth().createUser({
-        email,
-        password: request.password,
-        displayName: `${firstName} ${lastName}`.trim(),
-        emailVerified: true,
-        disabled: false,
+      const authUser = await this.supabaseAuth.adminCreateUser(email, request.password, {
+        first_name: firstName, last_name: lastName, phone: request.phone?.trim() || '',
       });
-      uid = authUser.uid;
+      uid = authUser.id;
     } catch (error) {
       if (
         isRecord(error) &&
-        (error.code === 'auth/email-already-exists' ||
-          error.code === 'auth/invalid-email' ||
-          error.code === 'auth/weak-password')
+        (error.status === 409 || error.status === 400)
       ) {
-        if (error.code === 'auth/email-already-exists') {
+        if (error.status === 409) {
           throw new ConflictException('Un compte avec cet email existe déjà');
         }
-        throw new BadRequestException(
-          'Firebase a rejeté les détails du compte',
-        );
+        throw new BadRequestException('Supabase a rejeté les détails du compte');
       }
       throw error;
     }
@@ -656,14 +628,14 @@ export class AdminService {
       await userRef.create(user);
     } catch (error) {
       try {
-        await this.firebase.getAuth().deleteUser(uid);
+        await this.supabaseAuth.adminDeleteUser(uid);
       } catch (cleanupError) {
         this.logger.error(
-          `Failed to remove Firebase Auth account ${uid} after admin creation failure`,
+          `Failed to remove Supabase Auth account ${uid} after admin creation failure`,
           cleanupError instanceof Error ? cleanupError.stack : undefined,
         );
         throw new ServiceUnavailableException(
-          "La création de l'administrateur a échoué et le compte Firebase n'a pas pu être annulé",
+          "La création de l'administrateur a échoué et le compte Supabase n'a pas pu être annulé",
         );
       }
       throw error;

@@ -1,6 +1,13 @@
 import type { Request } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+
+export interface AuthenticatedSupabaseUser {
+  uid: string;
+  email?: string;
+  email_verified?: boolean;
+  phone_number?: string;
+}
 
 export interface AuthenticatedRequest extends Request {
-  firebaseUser: DecodedIdToken;
+  firebaseUser: AuthenticatedSupabaseUser;
+  authToken: string;
 }

@@ -6,23 +6,22 @@ import {
   getApps,
   initializeApp,
 } from 'firebase-admin/app';
-import { getAuth, type Auth } from 'firebase-admin/auth';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import type { Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type Messaging } from 'firebase-admin/messaging';
+import { PrismaService } from '../prisma/prisma.service';
+import { PostgresFirestoreAdapter } from './postgres-firestore.adapter';
 
 @Injectable()
 export class FirebaseService {
   private readonly db: Firestore;
-  private readonly auth: Auth;
   private readonly messaging: Messaging;
   private readonly app: App;
 
-  constructor() {
+  constructor(private readonly prisma: PrismaService) {
     this.app =
       getApps()[0] ?? initializeApp({ credential: this.getCredential() });
 
-    this.db = getFirestore(this.app);
-    this.auth = getAuth(this.app);
+    this.db = new PostgresFirestoreAdapter(this.prisma) as unknown as Firestore;
     this.messaging = getMessaging(this.app);
   }
 
@@ -48,11 +47,9 @@ export class FirebaseService {
   }
 
   getFirestore(): Firestore {
+    // Kept as a Firestore-shaped compatibility interface for existing REST services;
+    // all document reads and writes now go through Prisma into PostgreSQL.
     return this.db;
-  }
-
-  getAuth(): Auth {
-    return this.auth;
   }
 
   getMessaging(): Messaging {

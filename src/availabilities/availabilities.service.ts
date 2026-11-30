@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 import { Timestamp } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import {

@@ -31,6 +31,25 @@
 $ npm install
 ```
 
+## Données de test
+
+La commande suivante ajoute un jeu de données de test aux comptes patient,
+médecin et administrateur déjà présents dans `legacy_documents` :
+
+```bash
+npm run seed:test
+```
+
+Elle crée des besoins, propositions, rendez-vous, avis, messages, notifications,
+disponibilités, un dossier patient et des justificatifs de démonstration. Le
+profil médecin de test passe à `verified` pour permettre de tester les routes
+réservées aux médecins vérifiés. Les données sont préfixées `seed-` et la
+commande peut être relancée ; elle est bloquée si `NODE_ENV=production`.
+
+Les justificatifs de démonstration ne contiennent aucun fichier dans Supabase
+Storage ; leurs URLs de téléchargement restent donc vides. Les tests de
+téléversement doivent utiliser un vrai fichier de test.
+
 ## Compile and run the project
 
 ```bash

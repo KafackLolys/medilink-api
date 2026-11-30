@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 import {
   type MulticastMessage,
   type BatchResponse,
@@ -80,7 +80,7 @@ export class NotificationsService {
   ) {}
 
   async listForUser(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     pageValue?: string,
     pageSizeValue?: string,
   ): Promise<NotificationPage> {
@@ -135,7 +135,7 @@ export class NotificationsService {
   }
 
   async markRead(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     notificationId: string,
   ): Promise<{ id: string; readAt: string }> {
     const reference = this.firebase
@@ -156,7 +156,7 @@ export class NotificationsService {
   }
 
   async markAllRead(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<{ updated: number }> {
     const firestore = this.firebase.getFirestore();
     const snapshot = await firestore
@@ -178,7 +178,7 @@ export class NotificationsService {
   }
 
   async registerDevice(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     request: RegisterNotificationDeviceRequest,
   ): Promise<{ deviceId: string; platform: NotificationPlatform }> {
     if (
@@ -231,7 +231,7 @@ export class NotificationsService {
   }
 
   async unregisterDevice(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     deviceId: string,
   ): Promise<{ removed: boolean }> {
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(deviceId)) {
@@ -254,7 +254,7 @@ export class NotificationsService {
 
   private async syncNovuDeviceTokens(
     userId: string,
-    profile?: DecodedIdToken,
+    profile?: AuthenticatedSupabaseUser,
     excludedDocumentPath?: string,
   ): Promise<void> {
     const snapshot = await this.firebase
@@ -285,7 +285,7 @@ export class NotificationsService {
    */
   async cleanupInactiveDevicesForUser(
     userId: string,
-    profile?: DecodedIdToken,
+    profile?: AuthenticatedSupabaseUser,
     now: Date = new Date(),
   ): Promise<number> {
     const retentionMs = 60 * 24 * 60 * 60 * 1000;
@@ -554,7 +554,7 @@ export class NotificationsService {
   }
 
   async listForUserV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     pageValue?: string,
     pageSizeValue?: string,
   ): Promise<NotificationPage> {
@@ -609,7 +609,7 @@ export class NotificationsService {
   }
 
   async markAllReadV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<{ updated: number }> {
     const firestore = this.firebase.getFirestore();
     const snapshot = await firestore
@@ -631,7 +631,7 @@ export class NotificationsService {
   }
 
   async markReadV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     notificationId: string,
   ): Promise<{ id: string; readAt: string }> {
     const reference = this.firebase
@@ -652,7 +652,7 @@ export class NotificationsService {
   }
 
   async registerDeviceV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     request: RegisterNotificationDeviceRequest,
   ): Promise<{
     deviceId: string;
@@ -743,7 +743,7 @@ export class NotificationsService {
   }
 
   async unregisterDeviceV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     deviceId: string,
   ): Promise<{ removed: boolean }> {
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(deviceId)) {

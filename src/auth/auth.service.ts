@@ -1,15 +1,12 @@
 import {
-  BadGatewayException,
   BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { DecodedIdToken } from 'firebase-admin/auth';
 import {
   AccountRole,
   AccountStatus,
@@ -21,6 +18,11 @@ import {
   type User,
 } from '../interfaces/database';
 import { FirebaseService } from '../firebase/firebase.service';
+import type { AuthenticatedSupabaseUser } from './authenticated-request.interface';
+import {
+  SupabaseAuthService,
+  type SupabaseAuthUser,
+} from '../firebase/supabase-auth.service';
 
 export interface RegisterUserRequest {
   firstName: string;
@@ -92,27 +94,23 @@ export interface AuthSession {
   tokenType: 'Bearer';
 }
 
-interface IdentityTokenResponse {
-  idToken?: string;
-  id_token?: string;
-  refreshToken?: string;
-  refresh_token?: string;
-  localId?: string;
-  user_id?: string;
-  expiresIn?: string;
-  expires_in?: string;
-  error?: {
-    message?: string;
-  };
+interface GoogleAuthIdentity {
+  uid: string;
+  email: string;
+  email_verified: true;
+  displayName: string;
+  phoneNumber: string;
 }
 
 @Injectable()
 export class AuthService {
-  private readonly logger = new Logger(AuthService.name);
 
-  constructor(private readonly firebase: FirebaseService) {}
+  constructor(
+    private readonly firebase: FirebaseService,
+    private readonly supabaseAuth: SupabaseAuthService,
+  ) {}
 
-  async register(request: RegisterUserRequest): Promise<AuthSession> {
+  async register(request: RegisterUserRequest): Promise<{ user: AuthProfile; message: string }> {
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
       throw new BadRequestException('A registration object is required');
     }
@@ -147,124 +145,56 @@ export class AuthService {
       throw new BadRequestException('registrationNumber must be a string');
     }
 
-    const tokens = await this.identityRequest<IdentityTokenResponse>(
-      'accounts:signUp',
-      {
-        email,
-        password: request.password,
-        returnSecureToken: true,
-      },
-    );
-    const identity = this.readTokens(tokens);
-    const uid = tokens.localId;
-    if (!uid) {
-      throw new ServiceUnavailableException(
-        "Firebase Authentication n'a retourné aucun identifiant utilisateur",
-      );
+    const existingByEmail = await this.firebase.getFirestore().collection('users')
+      .where('email', '==', email).limit(2).get();
+    if (existingByEmail.size > 1) throw new ConflictException('Plusieurs comptes utilisent cet e-mail.');
+    const linkedAccount = existingByEmail.docs[0]?.data() as (User & { supabaseUserId?: string }) | undefined;
+    if (linkedAccount && linkedAccount.role !== request.role) {
+      throw new ConflictException('Un compte MediLink existe déjà avec un autre type de profil.');
     }
+    const identity = await this.supabaseAuth.signUp(email, request.password, {
+      first_name: firstName, last_name: lastName, phone,
+    });
+    const uid = identity.user?.id;
+    if (!uid) throw new ServiceUnavailableException('Supabase Auth n’a retourné aucun identifiant utilisateur.');
 
     const firestore = this.firebase.getFirestore();
     const userRef = firestore.collection('users').doc(uid);
     const doctorProfileRef = firestore.collection('doctorProfiles').doc(uid);
     const now = new Date();
-    const user: User = {
-      id: uid,
-      firstName,
-      lastName,
-      role: request.role,
-      status:
-        request.role === AccountRole.DOCTOR
-          ? AccountStatus.PENDING
-          : AccountStatus.ACTIVE,
-      email,
-      phone,
-      specialty:
-        request.role === AccountRole.DOCTOR
-          ? request.specialty?.trim() || null
-          : null,
-      registrationNumber:
-        request.role === AccountRole.DOCTOR
-          ? request.registrationNumber?.trim() || null
-          : null,
-      emailVerified: false,
-      phoneVerified: false,
-      lastLoginAt: now,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    let profileCreated = false;
-    try {
+    let user: User;
+    if (linkedAccount && existingByEmail.docs[0]) {
+      user = { ...linkedAccount, supabaseUserId: uid, updatedAt: now } as User;
+      await existingByEmail.docs[0].ref.update({ supabaseUserId: uid, updatedAt: now });
+    } else {
+      user = {
+        id: uid, firstName, lastName, role: request.role,
+        status: request.role === AccountRole.DOCTOR ? AccountStatus.PENDING : AccountStatus.ACTIVE,
+        email, phone,
+        specialty: request.role === AccountRole.DOCTOR ? request.specialty?.trim() || null : null,
+        registrationNumber: request.role === AccountRole.DOCTOR ? request.registrationNumber?.trim() || null : null,
+        emailVerified: Boolean(identity.user.email_confirmed_at), phoneVerified: false,
+        lastLoginAt: now, createdAt: now, updatedAt: now,
+      };
       await firestore.runTransaction(async (transaction) => {
         const existingUser = await transaction.get(userRef);
-        if (existingUser.exists) {
-          throw new ConflictException('Ce compte Firebase est déjà enregistré');
-        }
-        const existingDoctorProfile =
-          request.role === AccountRole.DOCTOR
-            ? await transaction.get(doctorProfileRef)
-            : null;
-        if (existingDoctorProfile?.exists) {
-          throw new ConflictException(
-            'Un profil professionnel existe déjà pour ce compte',
-          );
-        }
+        if (existingUser.exists) throw new ConflictException('Ce compte est déjà enregistré.');
+        const existingDoctorProfile = request.role === AccountRole.DOCTOR ? await transaction.get(doctorProfileRef) : null;
+        if (existingDoctorProfile?.exists) throw new ConflictException('Un profil professionnel existe déjà pour ce compte.');
         transaction.create(userRef, user);
         if (request.role === AccountRole.DOCTOR) {
           const doctorProfile: DoctorProfile = {
-            id: uid,
-            userId: uid,
-            fullName: `${firstName} ${lastName}`.trim(),
-            registrationNumber: user.registrationNumber ?? '',
-            bio: '',
-            yearsOfExperience: 0,
-            consultationFee: 0,
-            currency: 'XAF',
-            defaultAppointmentDurationMinutes: 30,
-            professionalAddress: null,
-            verificationStatus: DoctorVerificationStatus.PENDING,
-            verifiedAt: null,
-            createdAt: now,
-            updatedAt: now,
+            id: uid, userId: uid, fullName: `${firstName} ${lastName}`.trim(),
+            registrationNumber: user.registrationNumber ?? '', bio: '', yearsOfExperience: 0,
+            consultationFee: 0, currency: 'XAF', defaultAppointmentDurationMinutes: 30,
+            professionalAddress: null, verificationStatus: DoctorVerificationStatus.PENDING,
+            verifiedAt: null, createdAt: now, updatedAt: now,
           };
           transaction.create(doctorProfileRef, doctorProfile);
         }
       });
-      profileCreated = true;
-
-      await this.identityRequest('accounts:sendOobCode', {
-        requestType: 'VERIFY_EMAIL',
-        idToken: identity.idToken,
-      });
-    } catch (error) {
-      if (!(error instanceof ConflictException)) {
-        try {
-          if (profileCreated) {
-            await Promise.all([
-              userRef.delete(),
-              request.role === AccountRole.DOCTOR
-                ? doctorProfileRef.delete()
-                : Promise.resolve(),
-            ]);
-          }
-          await this.firebase.getAuth().deleteUser(uid);
-        } catch (cleanupError) {
-          this.logger.error(
-            `Failed to clean up Firebase account ${uid} after registration failure`,
-            cleanupError instanceof Error ? cleanupError.stack : undefined,
-          );
-          throw new ServiceUnavailableException(
-            "L'inscription a échoué et le compte Firebase n'a pas pu être annulé",
-          );
-        }
-      }
-      throw error;
     }
-
-    return {
-      user: this.toProfile(user),
-      ...identity,
-    };
+    return { user: this.toProfile(user), message: 'Un e-mail de confirmation Supabase a été envoyé si la confirmation est activée.' };
   }
 
   /** Google OAuth: identify an existing account without assigning any role from client input. */
@@ -272,26 +202,33 @@ export class AuthService {
     rawToken: unknown,
   ): Promise<{ registered: false } | { registered: true; user: AuthProfile }> {
     const identity = await this.verifyGoogleIdentity(rawToken);
-    const userRef = this.firebase
-      .getFirestore()
-      .collection('users')
-      .doc(identity.uid);
-    const snapshot = await userRef.get();
+    const users = this.firebase.getFirestore().collection('users');
+    let snapshot = await users.doc(identity.uid).get();
     if (!snapshot.exists) {
-      await this.assertNoOtherEmailAccount(identity.uid, identity.email!);
+      const matchingEmail = await users
+        .where('email', '==', identity.email.toLowerCase())
+        .limit(2)
+        .get();
+      if (matchingEmail.size > 1) {
+        throw new ConflictException('Plusieurs comptes utilisent cet e-mail.');
+      }
+      snapshot = matchingEmail.docs[0] ?? snapshot;
+    }
+    if (!snapshot.exists) {
       return { registered: false };
     }
-    const user = snapshot.data() as User;
+    const user = snapshot.data() as User & { supabaseUserId?: string };
     this.assertAccountCanSignIn(user);
-    if (user.email!.toLowerCase() !== identity.email!.toLowerCase()) {
+    if (user.email?.toLowerCase() !== identity.email.toLowerCase()) {
       throw new ConflictException(
         'Ce compte possède une autre adresse e-mail. Contactez le support.',
       );
     }
-    await userRef.update({
+    await snapshot.ref.update({
       lastLoginAt: new Date(),
       emailVerified: true,
       updatedAt: new Date(),
+      supabaseUserId: identity.uid,
     });
     return {
       registered: true,
@@ -313,8 +250,7 @@ export class AuthService {
     const doctorRef = db.collection('doctorProfiles').doc(identity.uid);
     const email = identity.email!.trim().toLowerCase();
     await this.assertNoOtherEmailAccount(identity.uid, email);
-    const firebaseUser = await this.firebase.getAuth().getUser(identity.uid);
-    const parts = (firebaseUser.displayName ?? '')
+    const parts = identity.displayName
       .trim()
       .split(/\s+/)
       .filter(Boolean);
@@ -327,7 +263,7 @@ export class AuthService {
       lastName,
       role,
       email,
-      phone: firebaseUser.phoneNumber ?? '',
+      phone: identity.phoneNumber,
       specialty: null,
       registrationNumber: null,
       status:
@@ -335,7 +271,7 @@ export class AuthService {
           ? AccountStatus.PENDING
           : AccountStatus.ACTIVE,
       emailVerified: true,
-      phoneVerified: Boolean(firebaseUser.phoneNumber),
+      phoneVerified: Boolean(identity.phoneNumber),
       lastLoginAt: now,
       createdAt: now,
       updatedAt: now,
@@ -378,21 +314,39 @@ export class AuthService {
 
   private async verifyGoogleIdentity(
     rawToken: unknown,
-  ): Promise<DecodedIdToken> {
+  ): Promise<GoogleAuthIdentity> {
     if (typeof rawToken !== 'string' || !rawToken || rawToken.length > 10000) {
-      throw new BadRequestException('Jeton Google Firebase requis');
+      throw new BadRequestException('Jeton Google requis');
     }
-    const decoded = await this.verifyToken(rawToken);
-    if (
-      decoded.firebase?.sign_in_provider !== 'google.com' ||
-      !decoded.email ||
-      decoded.email_verified !== true
-    ) {
-      throw new ForbiddenException(
-        'Connectez-vous avec un compte Google dont l’e-mail est vérifié.',
-      );
+    if (this.supabaseAuth.isSupabaseAccessToken(rawToken)) {
+      const user = await this.supabaseAuth.verifyGoogleUser(rawToken);
+      const metadata = user.user_metadata ?? {};
+      const displayName =
+        this.stringMetadata(metadata, 'full_name') ??
+        this.stringMetadata(metadata, 'name') ??
+        [
+          this.stringMetadata(metadata, 'given_name'),
+          this.stringMetadata(metadata, 'family_name'),
+        ]
+          .filter(Boolean)
+          .join(' ');
+      return {
+        uid: user.id,
+        email: user.email!,
+        email_verified: true,
+        displayName,
+        phoneNumber: user.phone ?? '',
+      };
     }
-    return decoded;
+    throw new UnauthorizedException('Un jeton d’accès Supabase est requis.');
+  }
+
+  private stringMetadata(
+    metadata: SupabaseAuthUser['user_metadata'],
+    key: string,
+  ): string | undefined {
+    const value = metadata?.[key];
+    return typeof value === 'string' ? value : undefined;
   }
 
   private async assertNoOtherEmailAccount(
@@ -420,44 +374,45 @@ export class AuthService {
       throw new BadRequestException('password is required');
     }
 
-    const response = await this.identityRequest<IdentityTokenResponse>(
-      'accounts:signInWithPassword',
-      {
-        email,
-        password: request.password,
-        returnSecureToken: true,
-      },
-    );
-    const identity = this.readTokens(response);
-    const decoded = await this.verifyToken(identity.idToken);
-    if (!decoded.email_verified) {
+    const identity = await this.supabaseAuth.signInWithPassword(email, request.password);
+    if (!identity.user.email_confirmed_at) {
       throw new ForbiddenException(
         'Votre adresse e-mail n’a pas encore été vérifiée. Consultez votre boîte de réception et cliquez sur le lien de confirmation avant de vous connecter.',
       );
     }
-
-    const user = await this.getStoredUser(decoded.uid);
+    const users = this.firebase.getFirestore().collection('users');
+    let userSnapshot = await users.doc(identity.user.id).get();
+    if (!userSnapshot.exists) {
+      const mapped = await users.where('supabaseUserId', '==', identity.user.id).limit(2).get();
+      if (mapped.size > 1) throw new ConflictException('Identité Supabase ambiguë.');
+      userSnapshot = mapped.docs[0] ?? userSnapshot;
+    }
+    if (!userSnapshot.exists && identity.user.email) {
+      const matches = await users.where('email', '==', identity.user.email.toLowerCase()).limit(2).get();
+      if (matches.size > 1) throw new ConflictException('Plusieurs comptes utilisent cet e-mail.');
+      userSnapshot = matches.docs[0] ?? userSnapshot;
+    }
+    if (!userSnapshot.exists) throw new UnauthorizedException('Aucun profil MediLink associé à ce compte.');
+    const user = userSnapshot.data() as User & { supabaseUserId?: string };
     this.assertAccountCanSignIn(user);
     const updates: Partial<User> = {
       lastLoginAt: new Date(),
       updatedAt: new Date(),
-      email: decoded.email ?? user.email,
-      emailVerified: decoded.email_verified ?? false,
+      email: identity.user.email ?? user.email,
+      emailVerified: true,
     };
-    if (decoded.phone_number) {
-      updates.phone = decoded.phone_number;
+    if (identity.user.phone) {
+      updates.phone = identity.user.phone;
       updates.phoneVerified = true;
     }
-
-    await this.firebase
-      .getFirestore()
-      .collection('users')
-      .doc(decoded.uid)
-      .update(updates);
+    await userSnapshot.ref.update({ ...updates, supabaseUserId: identity.user.id });
 
     return {
       user: this.toProfile({ ...user, ...updates }),
-      ...identity,
+      idToken: identity.access_token,
+      refreshToken: identity.refresh_token,
+      expiresIn: identity.expires_in,
+      tokenType: 'Bearer',
     };
   }
 
@@ -471,16 +426,7 @@ export class AuthService {
       throw new BadRequestException('refreshToken is required');
     }
 
-    const response = await this.identityRefreshRequest(request.refreshToken);
-    const identity = this.readTokens(response);
-    const decoded = await this.verifyToken(identity.idToken);
-    const user = await this.getStoredUser(decoded.uid);
-    this.assertAccountCanSignIn(user);
-
-    return {
-      user: this.toProfile(user),
-      ...identity,
-    };
+    return this.refreshSupabaseSession(request.refreshToken);
   }
 
   async resetPassword(
@@ -491,16 +437,7 @@ export class AuthService {
     }
     const email = this.requireText(request.email, 'email').toLowerCase();
 
-    try {
-      await this.identityRequest('accounts:sendOobCode', {
-        requestType: 'PASSWORD_RESET',
-        email,
-      });
-    } catch (error) {
-      if (!(error instanceof UnauthorizedException)) {
-        throw error;
-      }
-    }
+    await this.supabaseAuth.sendPasswordReset(email);
 
     return {
       message: 'If this account exists, a password reset email has been sent.',
@@ -508,7 +445,7 @@ export class AuthService {
   }
 
   async getProfile(
-    firebaseUser: Pick<DecodedIdToken, 'uid'>,
+    firebaseUser: Pick<AuthenticatedSupabaseUser, 'uid'>,
   ): Promise<AuthProfileResponse> {
     const user = await this.getStoredUser(firebaseUser.uid);
     const patientSnapshot = await this.firebase
@@ -575,9 +512,35 @@ export class AuthService {
     return { user: this.toProfile(updated) };
   }
 
-  async logout(firebaseUser: DecodedIdToken): Promise<{ message: string }> {
-    await this.firebase.getAuth().revokeRefreshTokens(firebaseUser.uid);
-    return { message: 'Firebase sessions revoked' };
+  async logout(_firebaseUser: AuthenticatedSupabaseUser, token: string): Promise<{ message: string }> {
+    await this.supabaseAuth.signOut(token);
+    return { message: 'Supabase session revoked' };
+  }
+
+  private async refreshSupabaseSession(refreshToken: string): Promise<AuthSession> {
+    const tokens = await this.supabaseAuth.refresh(refreshToken);
+    const identity = tokens.user;
+    const users = this.firebase.getFirestore().collection('users');
+    let snapshot = await users.doc(identity.id).get();
+    if (!snapshot.exists) {
+      const mapped = await users.where('supabaseUserId', '==', identity.id).limit(2).get();
+      if (mapped.size > 1) throw new ConflictException('Identité Supabase ambiguë');
+      snapshot = mapped.docs[0] ?? snapshot;
+    }
+    if (!snapshot.exists && identity.email) {
+      const matches = await users.where('email', '==', identity.email.toLowerCase()).limit(2).get();
+      if (matches.size > 1) throw new ConflictException('Adresse de compte ambiguë');
+      snapshot = matches.docs[0] ?? snapshot;
+    }
+    if (!snapshot.exists) throw new NotFoundException("Compte d'application introuvable");
+    const user = snapshot.data() as User & { supabaseUserId?: string };
+    this.assertAccountCanSignIn(user);
+    if (user.supabaseUserId !== identity.id) await snapshot.ref.update({ supabaseUserId: identity.id });
+    return {
+      user: this.toProfile(user), idToken: tokens.access_token,
+      refreshToken: tokens.refresh_token, expiresIn: tokens.expires_in,
+      tokenType: 'Bearer',
+    };
   }
 
   private async getStoredUser(uid: string): Promise<User> {
@@ -599,160 +562,6 @@ export class AuthService {
     ) {
       throw new ForbiddenException("Ce compte n'est pas actif");
     }
-  }
-
-  private async verifyToken(idToken: string): Promise<DecodedIdToken> {
-    try {
-      return await this.firebase.getAuth().verifyIdToken(idToken, true);
-    } catch {
-      throw new UnauthorizedException('Jeton Firebase ID invalide ou révoqué');
-    }
-  }
-
-  private async identityRequest<T>(
-    action: string,
-    body: Record<string, string | boolean>,
-  ): Promise<T> {
-    const url = new URL(`https://identitytoolkit.googleapis.com/v1/${action}`);
-    url.searchParams.set('key', this.getWebApiKey());
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-    } catch {
-      throw new ServiceUnavailableException(
-        'Impossible de joindre Firebase Authentication',
-      );
-    }
-
-    const payload = (await this.readResponse(response)) as T &
-      IdentityTokenResponse;
-    if (!response.ok) {
-      this.throwIdentityError(payload.error?.message, response.status);
-    }
-    return payload;
-  }
-
-  private async identityRefreshRequest(
-    refreshToken: string,
-  ): Promise<IdentityTokenResponse> {
-    const url = new URL('https://securetoken.googleapis.com/v1/token');
-    url.searchParams.set('key', this.getWebApiKey());
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          grant_type: 'refresh_token',
-          refresh_token: refreshToken,
-        }),
-      });
-    } catch {
-      throw new ServiceUnavailableException(
-        'Impossible de joindre Firebase Authentication',
-      );
-    }
-
-    const payload = (await this.readResponse(
-      response,
-    )) as IdentityTokenResponse;
-    if (!response.ok) {
-      this.throwIdentityError(payload.error?.message, response.status);
-    }
-    return payload;
-  }
-
-  private async readResponse(response: Response): Promise<unknown> {
-    try {
-      return await response.json();
-    } catch {
-      throw new BadGatewayException(
-        'Firebase Authentication returned an invalid response',
-      );
-    }
-  }
-
-  private throwIdentityError(
-    message: string | undefined,
-    status: number,
-  ): never {
-    const code = message?.split(':')[0] ?? '';
-    if (code === 'EMAIL_EXISTS') {
-      throw new ConflictException('Un compte avec cet email existe déjà');
-    }
-    if (
-      [
-        'EMAIL_NOT_FOUND',
-        'INVALID_PASSWORD',
-        'INVALID_LOGIN_CREDENTIALS',
-        'USER_DISABLED',
-        'TOKEN_EXPIRED',
-        'INVALID_REFRESH_TOKEN',
-        'USER_TOKEN_EXPIRED',
-      ].includes(code)
-    ) {
-      throw new UnauthorizedException(
-        'Identifiants invalides ou session expirée',
-      );
-    }
-    if (
-      [
-        'WEAK_PASSWORD',
-        'INVALID_EMAIL',
-        'MISSING_EMAIL',
-        'MISSING_PASSWORD',
-      ].includes(code)
-    ) {
-      throw new BadRequestException(
-        'Firebase a rejeté les identifiants fournis',
-      );
-    }
-    if (['API_KEY_INVALID', 'API_KEY_SERVICE_BLOCKED'].includes(code)) {
-      throw new ServiceUnavailableException(
-        'FIREBASE_WEB_API_KEY est invalide ou indisponible',
-      );
-    }
-    if (code === 'CONFIGURATION_NOT_FOUND') {
-      throw new ServiceUnavailableException(
-        "Firebase Authentication n'est pas configuré pour ce projet. Activez l'authentification Email/Mot de passe dans Firebase Console et vérifiez que FIREBASE_WEB_API_KEY appartient à FIREBASE_PROJECT_ID.",
-      );
-    }
-    throw new ServiceUnavailableException(
-      `La requête Firebase Authentication a échoué (${code || status})`,
-    );
-  }
-
-  private getWebApiKey(): string {
-    const apiKey = process.env.FIREBASE_WEB_API_KEY;
-    if (!apiKey) {
-      throw new ServiceUnavailableException(
-        'FIREBASE_WEB_API_KEY doit être configuré pour Firebase Authentication',
-      );
-    }
-    return apiKey;
-  }
-
-  private readTokens(
-    response: IdentityTokenResponse,
-  ): Omit<AuthSession, 'user'> {
-    const idToken = response.idToken ?? response.id_token;
-    const refreshToken = response.refreshToken ?? response.refresh_token;
-    const expiresIn = Number(response.expiresIn ?? response.expires_in);
-    if (
-      !idToken ||
-      !refreshToken ||
-      !Number.isFinite(expiresIn) ||
-      expiresIn <= 0
-    ) {
-      throw new ServiceUnavailableException(
-        'Firebase Authentication a retourné une réponse de jeton incomplète',
-      );
-    }
-    return { idToken, refreshToken, expiresIn, tokenType: 'Bearer' };
   }
 
   private toProfile(user: User): AuthProfile {
@@ -782,26 +591,28 @@ export class AuthService {
     rawToken: unknown,
   ): Promise<{ registered: false } | { registered: true; user: AuthProfile }> {
     const identity = await this.verifyGoogleIdentity(rawToken);
-    const userRef = this.firebase
-      .getFirestore()
-      .collection('users')
-      .doc(identity.uid);
-    const snapshot = await userRef.get();
+    const users = this.firebase.getFirestore().collection('users');
+    let snapshot = await users.doc(identity.uid).get();
     if (!snapshot.exists) {
-      await this.assertNoOtherEmailAccount(identity.uid, identity.email!);
+      const matches = await users.where('email', '==', identity.email.toLowerCase()).limit(2).get();
+      if (matches.size > 1) throw new ConflictException('Plusieurs comptes utilisent cet e-mail.');
+      snapshot = matches.docs[0] ?? snapshot;
+    }
+    if (!snapshot.exists) {
       return { registered: false };
     }
-    const user = snapshot.data() as User;
+    const user = snapshot.data() as User & { supabaseUserId?: string };
     this.assertAccountCanSignIn(user);
     if (user.email!.toLowerCase() !== identity.email!.toLowerCase()) {
       throw new ConflictException(
         'Ce compte possède une autre adresse e-mail. Contactez le support.',
       );
     }
-    await userRef.update({
+    await snapshot.ref.update({
       lastLoginAt: new Date(),
       emailVerified: true,
       updatedAt: new Date(),
+      supabaseUserId: identity.uid,
     });
     return {
       registered: true,
@@ -822,8 +633,7 @@ export class AuthService {
     const doctorRef = db.collection('doctorProfiles').doc(identity.uid);
     const email = identity.email!.trim().toLowerCase();
     await this.assertNoOtherEmailAccount(identity.uid, email);
-    const firebaseUser = await this.firebase.getAuth().getUser(identity.uid);
-    const parts = (firebaseUser.displayName ?? '')
+    const parts = identity.displayName
       .trim()
       .split(/\s+/)
       .filter(Boolean);
@@ -836,7 +646,7 @@ export class AuthService {
       lastName,
       role,
       email,
-      phone: firebaseUser.phoneNumber ?? '',
+      phone: identity.phoneNumber,
       specialty: null,
       registrationNumber: null,
       status:
@@ -844,7 +654,7 @@ export class AuthService {
           ? AccountStatus.PENDING
           : AccountStatus.ACTIVE,
       emailVerified: true,
-      phoneVerified: Boolean(firebaseUser.phoneNumber),
+      phoneVerified: Boolean(identity.phoneNumber),
       lastLoginAt: now,
       createdAt: now,
       updatedAt: now,
@@ -885,7 +695,7 @@ export class AuthService {
     return { user: this.toProfile(user) };
   }
 
-  async registerV2(request: RegisterUserRequest): Promise<AuthSession> {
+  async registerV2(request: RegisterUserRequest): Promise<{ user: AuthProfile; message: string }> {
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
       throw new BadRequestException('A registration object is required');
     }
@@ -920,124 +730,56 @@ export class AuthService {
       throw new BadRequestException('registrationNumber must be a string');
     }
 
-    const tokens = await this.identityRequest<IdentityTokenResponse>(
-      'accounts:signUp',
-      {
-        email,
-        password: request.password,
-        returnSecureToken: true,
-      },
-    );
-    const identity = this.readTokens(tokens);
-    const uid = tokens.localId;
-    if (!uid) {
-      throw new ServiceUnavailableException(
-        "Firebase Authentication n'a retourné aucun identifiant utilisateur",
-      );
+    const existingByEmail = await this.firebase.getFirestore().collection('users')
+      .where('email', '==', email).limit(2).get();
+    if (existingByEmail.size > 1) throw new ConflictException('Plusieurs comptes utilisent cet e-mail.');
+    const linkedAccount = existingByEmail.docs[0]?.data() as (User & { supabaseUserId?: string }) | undefined;
+    if (linkedAccount && linkedAccount.role !== request.role) {
+      throw new ConflictException('Un compte MediLink existe déjà avec un autre type de profil.');
     }
+    const identity = await this.supabaseAuth.signUp(email, request.password, {
+      first_name: firstName, last_name: lastName, phone,
+    });
+    const uid = identity.user?.id;
+    if (!uid) throw new ServiceUnavailableException('Supabase Auth n’a retourné aucun identifiant utilisateur.');
 
     const firestore = this.firebase.getFirestore();
     const userRef = firestore.collection('users').doc(uid);
     const doctorProfileRef = firestore.collection('doctorProfiles').doc(uid);
     const now = new Date();
-    const user: User = {
-      id: uid,
-      firstName,
-      lastName,
-      role: request.role,
-      status:
-        request.role === AccountRole.DOCTOR
-          ? AccountStatus.PENDING
-          : AccountStatus.ACTIVE,
-      email,
-      phone,
-      specialty:
-        request.role === AccountRole.DOCTOR
-          ? request.specialty?.trim() || null
-          : null,
-      registrationNumber:
-        request.role === AccountRole.DOCTOR
-          ? request.registrationNumber?.trim() || null
-          : null,
-      emailVerified: false,
-      phoneVerified: false,
-      lastLoginAt: now,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    let profileCreated = false;
-    try {
+    let user: User;
+    if (linkedAccount && existingByEmail.docs[0]) {
+      user = { ...linkedAccount, supabaseUserId: uid, updatedAt: now } as User;
+      await existingByEmail.docs[0].ref.update({ supabaseUserId: uid, updatedAt: now });
+    } else {
+      user = {
+        id: uid, firstName, lastName, role: request.role,
+        status: request.role === AccountRole.DOCTOR ? AccountStatus.PENDING : AccountStatus.ACTIVE,
+        email, phone,
+        specialty: request.role === AccountRole.DOCTOR ? request.specialty?.trim() || null : null,
+        registrationNumber: request.role === AccountRole.DOCTOR ? request.registrationNumber?.trim() || null : null,
+        emailVerified: Boolean(identity.user.email_confirmed_at), phoneVerified: false,
+        lastLoginAt: now, createdAt: now, updatedAt: now,
+      };
       await firestore.runTransaction(async (transaction) => {
         const existingUser = await transaction.get(userRef);
-        if (existingUser.exists) {
-          throw new ConflictException('Ce compte Firebase est déjà enregistré');
-        }
-        const existingDoctorProfile =
-          request.role === AccountRole.DOCTOR
-            ? await transaction.get(doctorProfileRef)
-            : null;
-        if (existingDoctorProfile?.exists) {
-          throw new ConflictException(
-            'Un profil professionnel existe déjà pour ce compte',
-          );
-        }
+        if (existingUser.exists) throw new ConflictException('Ce compte est déjà enregistré.');
+        const existingDoctorProfile = request.role === AccountRole.DOCTOR ? await transaction.get(doctorProfileRef) : null;
+        if (existingDoctorProfile?.exists) throw new ConflictException('Un profil professionnel existe déjà pour ce compte.');
         transaction.create(userRef, user);
         if (request.role === AccountRole.DOCTOR) {
           const doctorProfile: DoctorProfile = {
-            id: uid,
-            userId: uid,
-            fullName: `${firstName} ${lastName}`.trim(),
-            registrationNumber: user.registrationNumber ?? '',
-            bio: '',
-            yearsOfExperience: 0,
-            consultationFee: 0,
-            currency: 'XAF',
-            defaultAppointmentDurationMinutes: 30,
-            professionalAddress: null,
-            verificationStatus: DoctorVerificationStatus.PENDING,
-            verifiedAt: null,
-            createdAt: now,
-            updatedAt: now,
+            id: uid, userId: uid, fullName: `${firstName} ${lastName}`.trim(),
+            registrationNumber: user.registrationNumber ?? '', bio: '', yearsOfExperience: 0,
+            consultationFee: 0, currency: 'XAF', defaultAppointmentDurationMinutes: 30,
+            professionalAddress: null, verificationStatus: DoctorVerificationStatus.PENDING,
+            verifiedAt: null, createdAt: now, updatedAt: now,
           };
           transaction.create(doctorProfileRef, doctorProfile);
         }
       });
-      profileCreated = true;
-
-      await this.identityRequest('accounts:sendOobCode', {
-        requestType: 'VERIFY_EMAIL',
-        idToken: identity.idToken,
-      });
-    } catch (error) {
-      if (!(error instanceof ConflictException)) {
-        try {
-          if (profileCreated) {
-            await Promise.all([
-              userRef.delete(),
-              request.role === AccountRole.DOCTOR
-                ? doctorProfileRef.delete()
-                : Promise.resolve(),
-            ]);
-          }
-          await this.firebase.getAuth().deleteUser(uid);
-        } catch (cleanupError) {
-          this.logger.error(
-            `Failed to clean up Firebase account ${uid} after registration failure`,
-            cleanupError instanceof Error ? cleanupError.stack : undefined,
-          );
-          throw new ServiceUnavailableException(
-            "L'inscription a échoué et le compte Firebase n'a pas pu être annulé",
-          );
-        }
-      }
-      throw error;
     }
-
-    return {
-      user: this.toProfile(user),
-      ...identity,
-    };
+    return { user: this.toProfile(user), message: 'Un e-mail de confirmation Supabase a été envoyé si la confirmation est activée.' };
   }
 
   async loginV2(request: LoginRequest): Promise<AuthSession> {
@@ -1049,44 +791,45 @@ export class AuthService {
       throw new BadRequestException('password is required');
     }
 
-    const response = await this.identityRequest<IdentityTokenResponse>(
-      'accounts:signInWithPassword',
-      {
-        email,
-        password: request.password,
-        returnSecureToken: true,
-      },
-    );
-    const identity = this.readTokens(response);
-    const decoded = await this.verifyToken(identity.idToken);
-    if (!decoded.email_verified) {
+    const identity = await this.supabaseAuth.signInWithPassword(email, request.password);
+    if (!identity.user.email_confirmed_at) {
       throw new ForbiddenException(
         'Votre adresse e-mail n’a pas encore été vérifiée. Consultez votre boîte de réception et cliquez sur le lien de confirmation avant de vous connecter.',
       );
     }
-
-    const user = await this.getStoredUser(decoded.uid);
+    const users = this.firebase.getFirestore().collection('users');
+    let userSnapshot = await users.doc(identity.user.id).get();
+    if (!userSnapshot.exists) {
+      const mapped = await users.where('supabaseUserId', '==', identity.user.id).limit(2).get();
+      if (mapped.size > 1) throw new ConflictException('Identité Supabase ambiguë.');
+      userSnapshot = mapped.docs[0] ?? userSnapshot;
+    }
+    if (!userSnapshot.exists && identity.user.email) {
+      const matches = await users.where('email', '==', identity.user.email.toLowerCase()).limit(2).get();
+      if (matches.size > 1) throw new ConflictException('Plusieurs comptes utilisent cet e-mail.');
+      userSnapshot = matches.docs[0] ?? userSnapshot;
+    }
+    if (!userSnapshot.exists) throw new UnauthorizedException('Aucun profil MediLink associé à ce compte.');
+    const user = userSnapshot.data() as User & { supabaseUserId?: string };
     this.assertAccountCanSignIn(user);
     const updates: Partial<User> = {
       lastLoginAt: new Date(),
       updatedAt: new Date(),
-      email: decoded.email ?? user.email,
-      emailVerified: decoded.email_verified ?? false,
+      email: identity.user.email ?? user.email,
+      emailVerified: true,
     };
-    if (decoded.phone_number) {
-      updates.phone = decoded.phone_number;
+    if (identity.user.phone) {
+      updates.phone = identity.user.phone;
       updates.phoneVerified = true;
     }
-
-    await this.firebase
-      .getFirestore()
-      .collection('users')
-      .doc(decoded.uid)
-      .update(updates);
+    await userSnapshot.ref.update({ ...updates, supabaseUserId: identity.user.id });
 
     return {
       user: this.toProfile({ ...user, ...updates }),
-      ...identity,
+      idToken: identity.access_token,
+      refreshToken: identity.refresh_token,
+      expiresIn: identity.expires_in,
+      tokenType: 'Bearer',
     };
   }
 
@@ -1100,16 +843,7 @@ export class AuthService {
       throw new BadRequestException('refreshToken is required');
     }
 
-    const response = await this.identityRefreshRequest(request.refreshToken);
-    const identity = this.readTokens(response);
-    const decoded = await this.verifyToken(identity.idToken);
-    const user = await this.getStoredUser(decoded.uid);
-    this.assertAccountCanSignIn(user);
-
-    return {
-      user: this.toProfile(user),
-      ...identity,
-    };
+    return this.refreshSupabaseSession(request.refreshToken);
   }
 
   async resetPasswordV2(
@@ -1120,16 +854,7 @@ export class AuthService {
     }
     const email = this.requireText(request.email, 'email').toLowerCase();
 
-    try {
-      await this.identityRequest('accounts:sendOobCode', {
-        requestType: 'PASSWORD_RESET',
-        email,
-      });
-    } catch (error) {
-      if (!(error instanceof UnauthorizedException)) {
-        throw error;
-      }
-    }
+    await this.supabaseAuth.sendPasswordReset(email);
 
     return {
       message: 'If this account exists, a password reset email has been sent.',
@@ -1137,7 +862,7 @@ export class AuthService {
   }
 
   async getProfileV2(
-    firebaseUser: Pick<DecodedIdToken, 'uid'>,
+    firebaseUser: Pick<AuthenticatedSupabaseUser, 'uid'>,
   ): Promise<AuthProfileResponse> {
     const user = await this.getStoredUser(firebaseUser.uid);
     const patientSnapshot = await this.firebase
@@ -1294,8 +1019,8 @@ export class AuthService {
     return { photoUrl: payload.signedURL ? `${url}/storage/v1${payload.signedURL}` : null };
   }
 
-  async logoutV2(firebaseUser: DecodedIdToken): Promise<{ message: string }> {
-    await this.firebase.getAuth().revokeRefreshTokens(firebaseUser.uid);
-    return { message: 'Firebase sessions revoked' };
+  async logoutV2(_firebaseUser: AuthenticatedSupabaseUser, token: string): Promise<{ message: string }> {
+    await this.supabaseAuth.signOut(token);
+    return { message: 'Supabase session revoked' };
   }
 }

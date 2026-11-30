@@ -6,7 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { DecodedIdToken } from 'firebase-admin/auth';
+import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 import { Timestamp } from 'firebase-admin/firestore';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -91,7 +91,7 @@ export class MessagesService {
   ) {}
 
   async listConversations(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<{ items: ConversationListItem[] }> {
     const contexts = await this.findConversationContexts(firebaseUser.uid);
     const firestore = this.firebase.getFirestore();
@@ -144,7 +144,7 @@ export class MessagesService {
   }
 
   async listMessages(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<{ items: MessageItem[] }> {
     const context = await this.getConversationContext(firebaseUser.uid, id);
@@ -214,7 +214,7 @@ export class MessagesService {
   }
 
   async sendMessage(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
     rawBody: unknown,
     clientMessageId?: unknown,
@@ -499,7 +499,7 @@ export class MessagesService {
   }
 
   async listConversationsV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
   ): Promise<{ items: ConversationListItem[] }> {
     const contexts = await this.findConversationContexts(firebaseUser.uid);
     const firestore = this.firebase.getFirestore();
@@ -552,7 +552,7 @@ export class MessagesService {
   }
 
   async listMessagesV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<{ items: MessageItem[] }> {
     const context = await this.getConversationContext(firebaseUser.uid, id);
@@ -628,7 +628,7 @@ export class MessagesService {
   }
 
   async markConversationReadV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
   ): Promise<{
     conversationId: string;
@@ -686,7 +686,7 @@ export class MessagesService {
   }
 
   async sendMessageV2(
-    firebaseUser: DecodedIdToken,
+    firebaseUser: AuthenticatedSupabaseUser,
     id: string,
     rawBody: unknown,
     clientMessageId?: unknown,

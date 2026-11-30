@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { Timestamp } from 'firebase-admin/firestore';
 import type { MedicalDocument } from '../interfaces/database';
 import { MedicalDocumentType } from '../interfaces/database';
 import { FirebaseService } from '../firebase/firebase.service';
@@ -38,6 +39,25 @@ interface SupabaseStorageConfig {
 
 function encodeStoragePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/');
+}
+
+function toDate(value: unknown): Date | null {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (value instanceof Timestamp) return value.toDate();
+  if (value && typeof value === 'object' && 'toDate' in value) {
+    const convert = (value as { toDate?: unknown }).toDate;
+    if (typeof convert === 'function') {
+      const date = convert.call(value);
+      return date instanceof Date && !Number.isNaN(date.getTime()) ? date : null;
+    }
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  return null;
 }
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -113,14 +133,8 @@ export class PatientsService {
 
     // Sort by uploadedAt desc
     docs.sort((a, b) => {
-      const timeA =
-        a.uploadedAt instanceof Date
-          ? a.uploadedAt.getTime()
-          : new Date(a.uploadedAt ?? 0).getTime();
-      const timeB =
-        b.uploadedAt instanceof Date
-          ? b.uploadedAt.getTime()
-          : new Date(b.uploadedAt ?? 0).getTime();
+      const timeA = toDate(a.uploadedAt)?.getTime() ?? 0;
+      const timeB = toDate(b.uploadedAt)?.getTime() ?? 0;
       return timeB - timeA;
     });
 
@@ -141,10 +155,11 @@ export class PatientsService {
           filename: doc.fileName,
           mimeType: doc.mimeType || 'application/octet-stream',
           sizeBytes: doc.sizeBytes ?? 0,
-          uploadedAt:
-            doc.uploadedAt instanceof Date
-              ? doc.uploadedAt.toISOString()
-              : new Date(doc.uploadedAt ?? Date.now()).toISOString(),
+          uploadedAt: (
+            toDate(doc.uploadedAt) ??
+            toDate(doc.createdAt) ??
+            new Date(0)
+          ).toISOString(),
           downloadUrl,
         };
       }),
@@ -400,14 +415,8 @@ export class PatientsService {
 
     // Sort by uploadedAt desc
     docs.sort((a, b) => {
-      const timeA =
-        a.uploadedAt instanceof Date
-          ? a.uploadedAt.getTime()
-          : new Date(a.uploadedAt ?? 0).getTime();
-      const timeB =
-        b.uploadedAt instanceof Date
-          ? b.uploadedAt.getTime()
-          : new Date(b.uploadedAt ?? 0).getTime();
+      const timeA = toDate(a.uploadedAt)?.getTime() ?? 0;
+      const timeB = toDate(b.uploadedAt)?.getTime() ?? 0;
       return timeB - timeA;
     });
 
@@ -428,10 +437,11 @@ export class PatientsService {
           filename: doc.fileName,
           mimeType: doc.mimeType || 'application/octet-stream',
           sizeBytes: doc.sizeBytes ?? 0,
-          uploadedAt:
-            doc.uploadedAt instanceof Date
-              ? doc.uploadedAt.toISOString()
-              : new Date(doc.uploadedAt ?? Date.now()).toISOString(),
+          uploadedAt: (
+            toDate(doc.uploadedAt) ??
+            toDate(doc.createdAt) ??
+            new Date(0)
+          ).toISOString(),
           downloadUrl,
         };
       }),

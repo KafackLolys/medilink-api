@@ -140,7 +140,7 @@ export interface Timestamped {
 }
 
 export interface User extends Timestamped {
-  /** Firebase Authentication UID; also the Firestore document ID. */
+  /** Supabase Auth user ID; also the application user document ID. */
   id: string;
   firstName: string;
   lastName: string;

@@ -1,10 +1,12 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module';
+import { PrismaExceptionFilter } from './prisma/prisma-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });
+  app.useGlobalFilters(new PrismaExceptionFilter());
 
   // Accept browser requests from any origin. Firebase guards still enforce API access.
   // With credentials: true, origin: true reflects the request Origin;
