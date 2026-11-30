@@ -60,40 +60,4 @@ export class AdminController {
   createAdminV2(@Body() body: CreateAdminRequest) {
     return this.adminService.createAdminV2(body);
   }
-  // V1
-  @Get('accounts')
-  listAccounts(@Query() query: AdminAccountsQuery) {
-    return this.adminService.listAccounts(query);
-  }
-
-  @Patch('accounts/:id/status')
-  updateStatus(
-    @Req() request: AuthenticatedRequest,
-    @Param('id') id: string,
-    @Body() body: { status: AccountStatus },
-  ) {
-    return this.adminService.updateStatus(
-      request.firebaseUser.uid,
-      id,
-      body.status,
-    );
-  }
-
-  @Patch('accounts/:id/verification')
-  updateVerification(
-    @Req() request: AuthenticatedRequest,
-    @Param('id') id: string,
-    @Body() body: { emailVerified?: unknown; verificationStatus?: unknown },
-  ) {
-    return this.adminService.updateVerification(
-      request.firebaseUser.uid,
-      id,
-      body,
-    );
-  }
-
-  @Post('admins')
-  createAdmin(@Body() body: CreateAdminRequest) {
-    return this.adminService.createAdmin(body);
-  }
 }

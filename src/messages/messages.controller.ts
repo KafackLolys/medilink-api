@@ -18,32 +18,6 @@ import { MessagesGateway } from './messages.gateway';
 export class MessagesController {
   constructor(private readonly messages: MessagesService, private readonly gateway: MessagesGateway) {}
 
-  @Get('conversations')
-  listConversations(@Req() request: AuthenticatedRequest) {
-    return this.messages.listConversations(request.firebaseUser);
-  }
-
-  @Get('conversations/:id')
-  listMessages(
-    @Req() request: AuthenticatedRequest,
-    @Param('id') conversationId: string,
-  ) {
-    return this.messages.listMessages(request.firebaseUser, conversationId);
-  }
-
-  @Post('conversations/:id')
-  sendMessage(
-    @Req() request: AuthenticatedRequest,
-    @Param('id') conversationId: string,
-    @Body() body: { body?: unknown },
-  ) {
-    return this.messages.sendMessage(
-      request.firebaseUser,
-      conversationId,
-      body?.body,
-    );
-  }
-
   // V2 route copies
 
   @Get('v2/conversations')

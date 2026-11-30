@@ -30,65 +30,6 @@ const MAX_ADMIN_PROFILE_PHOTO_SIZE = 2 * 1024 * 1024;
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  // Google sign-in verifies a Firebase ID token or Supabase access token in the service.
-  // These endpoints allow new identities that do not yet have an application user row.
-  @Post('google/status')
-  @HttpCode(HttpStatus.OK)
-  googleStatus(@Body() body: { idToken?: unknown }) {
-    return this.authService.googleStatus(body?.idToken);
-  }
-
-  @Post('google/complete')
-  @HttpCode(HttpStatus.OK)
-  googleComplete(@Body() body: { idToken?: unknown; role?: unknown }) {
-    return this.authService.googleComplete(body?.idToken, body?.role);
-  }
-
-  @Post('register')
-  register(@Body() body: RegisterUserRequest) {
-    return this.authService.register(body);
-  }
-
-  @Post('login')
-  @HttpCode(HttpStatus.OK)
-  login(@Body() body: LoginRequest) {
-    return this.authService.login(body);
-  }
-
-  @Post('refresh')
-  @HttpCode(HttpStatus.OK)
-  refresh(@Body() body: RefreshRequest) {
-    return this.authService.refresh(body);
-  }
-
-  @Post('reset-password')
-  @HttpCode(HttpStatus.OK)
-  resetPassword(@Body() body: ResetPasswordRequest) {
-    return this.authService.resetPassword(body);
-  }
-
-  @Get('profile')
-  @UseGuards(FirebaseAuthGuard)
-  getProfile(@Req() request: AuthenticatedRequest) {
-    return this.authService.getProfile(request.firebaseUser);
-  }
-
-  @Patch('admin/profile')
-  @UseGuards(FirebaseAuthGuard)
-  updateAdminProfile(
-    @Req() request: AuthenticatedRequest,
-    @Body() body: UpdateAdminProfileRequest,
-  ) {
-    return this.authService.updateAdminProfile(request.firebaseUser.uid, body);
-  }
-
-  @Post('logout')
-  @HttpCode(HttpStatus.OK)
-  @UseGuards(FirebaseAuthGuard)
-  logout(@Req() request: AuthenticatedRequest) {
-    return this.authService.logout(request.firebaseUser, request.authToken);
-  }
-
   // V2 route copies
 
   @Post('v2/google/status')
