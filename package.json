@@ -6,7 +6,8 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "build": "nest build",
+    "build": "node scripts/validate-deploy-env.cjs && prisma generate && nest build",
+    "deploy:check": "node scripts/validate-deploy-env.cjs --strict",
     "prisma:generate": "prisma generate",
     "seed:test": "node scripts/seed-test-data.cjs",
     "migrate:firestore": "node scripts/migrate-firestore-to-postgres.cjs",

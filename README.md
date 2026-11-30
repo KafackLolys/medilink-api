@@ -266,6 +266,17 @@ and `Content-Type` headers and credentials for browser requests.
 
 ## Deployment
 
+The Vercel build checks required runtime configuration before generating Prisma
+and compiling the API. Configure these variables in the project environment:
+`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`,
+`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `FIREBASE_PROJECT_ID`,
+`FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `NOVU_API_BASE_URL`,
+`NOVU_SECRET_KEY`, and `NOVU_WORKFLOW_ID`. Missing or example values fail the
+deployment with variable names only; values are never printed.
+
+Run `npm run deploy:check` locally to validate configuration without exposing
+secret values.
+
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 
 If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
