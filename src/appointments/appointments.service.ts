@@ -868,6 +868,73 @@ export class AppointmentsService {
     };
   }
 
+  async updateReviewV2(
+    uid: string,
+    appointmentId: string,
+    body: {
+      rating: number;
+      comment?: string | null;
+    },
+  ) {
+    if (
+      !body ||
+      !Number.isInteger(body.rating) ||
+      body.rating < 1 ||
+      body.rating > 5 ||
+      (body.comment !== undefined &&
+        body.comment !== null &&
+        (typeof body.comment !== 'string' || body.comment.length > 2000))
+    ) {
+      throw new BadRequestException('Note ou commentaire invalide');
+    }
+
+    const db = this.firebase.getFirestore();
+    const appointmentRef = db.collection('appointments').doc(appointmentId);
+    const reviewRef = db.collection('reviews').doc(appointmentId);
+    const patientSnapshot = await db.collection('patients').doc(uid).get();
+    const patientProfileId =
+      (patientSnapshot.data()?.id as string | undefined) ?? uid;
+    const now = new Date();
+
+    await db.runTransaction(async (transaction) => {
+      const [appointmentSnapshot, reviewSnapshot] = await Promise.all([
+        transaction.get(appointmentRef),
+        transaction.get(reviewRef),
+      ]);
+      if (
+        !appointmentSnapshot.exists ||
+        appointmentSnapshot.data()?.patientProfileId !== patientProfileId
+      ) {
+        throw new NotFoundException('Rendez-vous introuvable');
+      }
+      if (!reviewSnapshot.exists) {
+        throw new NotFoundException('Avis introuvable');
+      }
+      const appointment = appointmentSnapshot.data() as Appointment;
+      const review = reviewSnapshot.data();
+      if (review?.patientProfileId !== patientProfileId) {
+        throw new NotFoundException('Avis introuvable');
+      }
+      if (appointment.status !== AppointmentStatus.COMPLETED) {
+        throw new BadRequestException(
+          'Seule une consultation terminée peut être évaluée',
+        );
+      }
+
+      transaction.update(reviewRef, {
+        rating: body.rating,
+        comment: body.comment?.trim() || null,
+        updatedAt: now,
+      });
+    });
+
+    return {
+      id: appointmentId,
+      rating: body.rating,
+      comment: body.comment?.trim() || null,
+    };
+  }
+
   async getMineV2(
     firebaseUser: AuthenticatedSupabaseUser,
     id: string,

@@ -114,6 +114,20 @@ export class AppointmentsController {
     );
   }
 
+  @Patch('v2/:id/review')
+  @HttpCode(HttpStatus.OK)
+  updateReviewV2(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body: { rating: number; comment?: string | null },
+  ) {
+    return this.appointmentsService.updateReviewV2(
+      request.firebaseUser.uid,
+      id,
+      body,
+    );
+  }
+
   @Get('v2/:id')
   getMineV2(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
     return this.appointmentsService.getMineV2(request.firebaseUser, id);
