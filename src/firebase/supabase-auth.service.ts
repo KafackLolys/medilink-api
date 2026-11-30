@@ -155,9 +155,11 @@ export class SupabaseAuthService {
     return { ...payload, user } as SupabaseSignupResponse;
   }
 
-  async sendPasswordReset(email: string): Promise<void> {
+  async sendPasswordReset(email: string, redirectTo?: string): Promise<void> {
     const { url, key } = this.configuration;
-    const response = await this.request(`${url}/auth/v1/recover`, {
+    const endpoint = new URL(`${url}/auth/v1/recover`);
+    if (redirectTo) endpoint.searchParams.set('redirect_to', redirectTo);
+    const response = await this.request(endpoint.toString(), {
       method: 'POST',
       headers: { apikey: key, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),

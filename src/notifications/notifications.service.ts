@@ -391,6 +391,7 @@ export class NotificationsService {
         typeof device.token === 'string' &&
         device.token.length > 0,
     );
+    let novuAccepted = false;
     if (hasNovuDevice) {
       try {
         await this.novu.triggerNotification(notification.userId, {
@@ -401,9 +402,10 @@ export class NotificationsService {
           targetUrl: notification.targetUrl ?? null,
           data: notification.data,
         });
+        novuAccepted = true;
       } catch (error) {
         this.logger.error(
-          `Novu delivery failed for notification ${id}`,
+          `Novu trigger failed for notification ${id}; falling back to Firebase for registered devices`,
           error instanceof Error ? error.stack : undefined,
         );
       }
@@ -412,11 +414,13 @@ export class NotificationsService {
     // Android Flutter devices must receive data-only FCM messages. If an FCM
     // "notification" block is present, Android displays it itself in background
     // and ignores the category icon selected by flutter_local_notifications.
-    // Web keeps a notification payload; Novu remains responsible for its devices.
+    // Novu is the primary Flutter provider. If its trigger is rejected, send
+    // to those same stored tokens through Firebase rather than silently losing
+    // the push. Successful Novu triggers are not duplicated through Firebase.
     const mobileTokens = [
       ...new Set(
         deviceRecords
-          .filter((device) => device.pushProvider !== 'novu')
+          .filter((device) => device.pushProvider !== 'novu' || !novuAccepted)
           .filter((device) => device.platform === 'mobile')
           .map((device) => device.token)
           .filter((token): token is string => typeof token === 'string'),
@@ -425,7 +429,7 @@ export class NotificationsService {
     const webTokens = [
       ...new Set(
         deviceRecords
-          .filter((device) => device.pushProvider !== 'novu')
+          .filter((device) => device.pushProvider !== 'novu' || !novuAccepted)
           .filter((device) => device.platform === 'web')
           .map((device) => device.token)
           .filter((token): token is string => typeof token === 'string'),

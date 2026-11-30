@@ -854,7 +854,20 @@ export class AuthService {
     }
     const email = this.requireText(request.email, 'email').toLowerCase();
 
-    await this.supabaseAuth.sendPasswordReset(email);
+    const webAppUrl = process.env.WEB_APP_URL ?? 'https://medilink-nu-ten.vercel.app';
+    let redirectTo: string;
+    try {
+      const webOrigin = new URL(webAppUrl);
+      if (webOrigin.protocol !== 'http:' && webOrigin.protocol !== 'https:') {
+        throw new Error('Unsupported Web URL protocol');
+      }
+      redirectTo = new URL('/reset-password', webOrigin).toString();
+    } catch {
+      throw new ServiceUnavailableException(
+        'WEB_APP_URL doit contenir une URL Web valide pour la récupération du mot de passe.',
+      );
+    }
+    await this.supabaseAuth.sendPasswordReset(email, redirectTo);
 
     return {
       message: 'If this account exists, a password reset email has been sent.',

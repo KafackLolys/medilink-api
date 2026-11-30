@@ -143,6 +143,48 @@ describe('NotificationsService', () => {
     );
   });
 
+  it('falls back to direct FCM when Novu rejects a mobile push trigger', async () => {
+    getDevices.mockResolvedValue({
+      docs: [
+        {
+          data: () => ({
+            token: 'flutter-fcm-token',
+            platform: 'mobile',
+            pushProvider: 'novu',
+          }),
+        },
+        {
+          data: () => ({
+            token: 'native-fcm-token',
+            platform: 'mobile',
+            pushProvider: 'firebase',
+          }),
+        },
+      ],
+    });
+    triggerNovu.mockRejectedValueOnce(new Error('Novu trigger unavailable'));
+
+    await service.publish({
+      userId: 'patient-uid',
+      type: NotificationType.NEW_MESSAGE,
+      title: 'Nouveau message',
+      body: 'Vous avez reçu un message.',
+      targetUrl: '/patient/messages',
+    });
+
+    expect(sendEachForMulticast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens: ['flutter-fcm-token', 'native-fcm-token'],
+        data: expect.objectContaining({
+          type: 'new_message',
+          title: 'Nouveau message',
+          targetUrl: '/patient/messages',
+        }),
+        android: { priority: 'high' },
+      }),
+    );
+  });
+
 
   it('sends one browser push with the local site icon and click destination', async () => {
     getDevices.mockResolvedValue({
