@@ -383,7 +383,7 @@ export class AppointmentsService {
     );
     return appointments
       .filter(
-        (appointment): appointment is PatientAppointmentView =>
+        (appointment): appointment is NonNullable<typeof appointment> =>
           appointment !== null,
       )
       .sort(
@@ -705,7 +705,7 @@ export class AppointmentsService {
     );
     return appointments
       .filter(
-        (appointment): appointment is PatientAppointmentView =>
+        (appointment): appointment is NonNullable<typeof appointment> =>
           appointment !== null,
       )
       .sort(
