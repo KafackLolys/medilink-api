@@ -188,7 +188,59 @@ export class PgQuery {
   }
 
   async get(): Promise<PgQuerySnapshot> {
-    const rows = await readWithRetry(this.db, () => this.db.legacyDocument.findMany({ where: { collectionPath: this.path } }));
+    // Push the filters PostgreSQL can evaluate safely into the query. The
+    // adapter still applies every filter below as a compatibility guard, but
+    // avoiding full collection reads reduces rows transferred from Postgres
+    // and the time each serverless invocation holds a pooler connection.
+    const databaseFilters: Prisma.LegacyDocumentWhereInput[] = [];
+    for (const filter of this.filters) {
+      const path = filter.field.split('.');
+      if (filter.operator === '=' || filter.operator === '==') {
+        databaseFilters.push({ data: { path, equals: encode(filter.value) } });
+      } else if (filter.operator === 'in' && Array.isArray(filter.value)) {
+        databaseFilters.push(
+          filter.value.length
+            ? {
+                OR: filter.value.map((value) => ({
+                  data: { path, equals: encode(value) },
+                })),
+              }
+            : { id: { in: [] } },
+        );
+      } else if (filter.operator === 'array-contains') {
+        databaseFilters.push({
+          data: { path, array_contains: encode(filter.value) },
+        });
+      } else if (
+        filter.operator === 'array-contains-any' &&
+        Array.isArray(filter.value)
+      ) {
+        databaseFilters.push(
+          filter.value.length
+            ? {
+                OR: filter.value.map((value) => ({
+                  data: { path, array_contains: encode(value) },
+                })),
+              }
+            : { id: { in: [] } },
+        );
+      }
+    }
+
+    const where: Prisma.LegacyDocumentWhereInput = {
+      collectionPath: this.path,
+      ...(databaseFilters.length ? { AND: databaseFilters } : {}),
+    };
+    const canLimitInDatabase =
+      this.maxResults !== undefined &&
+      this.filters.length === 0 &&
+      this.orderings.length === 0;
+    const rows = await readWithRetry(this.db, () =>
+      this.db.legacyDocument.findMany({
+        where,
+        ...(canLimitInDatabase ? { take: this.maxResults } : {}),
+      }),
+    );
     let docs = rows
       .map((row) => ({ row, data: decode(row.data) as Record<string, unknown> }))
       .filter(({ data }) => this.filters.every((filter) => matches(data, filter)));
