@@ -47,7 +47,7 @@ describe('NotificationsService', () => {
         where: () => ({
           get: name === 'notifications'
             ? jest.fn().mockResolvedValue({ docs: [] })
-            : getDevices(),
+            : getDevices,
         }),
       }),
       runTransaction: async (callback: (transaction: {
