@@ -493,12 +493,14 @@ export class NotificationsService {
             this.logger.warn(
               `FCM delivery failed for ${response.failureCount} device(s) on notification ${id}`,
             );
+            throw new Error(`FCM delivery failed for ${response.failureCount} device(s)`);
           }
         } catch (error) {
           this.logger.error(
             `FCM delivery failed for notification ${id}`,
             error instanceof Error ? error.stack : undefined,
           );
+          throw error;
         }
       }
     };
