@@ -57,6 +57,8 @@ export interface PublishNotification {
   senderUserId?: string;
   /** Optional custom Android notification icon (e.g. ic_stat_message). */
   icon?: string;
+  /** Stable business-event key used to deduplicate notification jobs. */
+  idempotencyKey?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -347,7 +349,33 @@ export class NotificationsService {
     return staleDocuments.length;
   }
 
+  /** Persist the notification job and return without waiting for Novu/FCM. */
   async publish(notification: PublishNotification): Promise<void> {
+    if (notification.senderUserId && notification.senderUserId === notification.userId) {
+      this.logger.warn(`Skipping self-notification for user ${notification.userId}`);
+      return;
+    }
+    const jobId = notification.idempotencyKey
+      ? createHash('sha256').update(notification.idempotencyKey).digest('hex')
+      : randomUUID();
+    const reference = this.firebase.getFirestore().collection('notificationOutbox').doc(jobId);
+    await this.firebase.getFirestore().runTransaction(async (transaction) => {
+      const existing = await transaction.get(reference);
+      if (existing.exists) return;
+      transaction.create(reference, {
+        notification,
+        status: 'pending',
+        attempts: 0,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        nextAttemptAt: new Date(),
+        leaseUntil: null,
+      });
+    });
+  }
+
+  /** Called only by the durable outbox worker after the business write committed. */
+  async deliver(notification: PublishNotification, stableId?: string): Promise<void> {
     // A notification must never be delivered to the user who caused it.
     // Keep this invariant in the shared publisher so every channel (in-app,
     // Firebase and Novu) receives the same recipient filtering.
@@ -356,7 +384,7 @@ export class NotificationsService {
       return;
     }
 
-    const id = randomUUID();
+    const id = stableId ?? randomUUID();
     const now = new Date();
     const record: Notification = {
       id,
@@ -379,7 +407,7 @@ export class NotificationsService {
       .getFirestore()
       .collection('notifications')
       .doc(id)
-      .create(record);
+      .set(record, { merge: true });
 
     const devices = await this.firebase
       .getFirestore()
