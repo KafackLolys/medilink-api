@@ -17,3 +17,7 @@ Business services continue to call `NotificationsService.publish()` only after p
 The outbox provides durable at-least-once processing. A process can fail after a provider accepted a push but before the job is marked sent, so an external push may be repeated in that narrow failure window. Provider-side idempotency should be enabled where supported.
 
 No unauthenticated endpoint is introduced for clients to choose recipients or forge business notifications. Do not expose Novu API keys or Firebase Admin credentials to either frontend.
+
+## Hosting requirement
+
+The polling worker is intended to run inside an always-on NestJS process. Do not rely on an in-process interval in a serverless function platform, where instances may be frozen between requests. If the API is deployed as serverless, move `processPending()` behind a protected scheduled invocation (for example, the platform's cron facility) or run a dedicated always-on worker process against the same Firestore outbox.
