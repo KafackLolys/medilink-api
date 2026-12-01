@@ -556,7 +556,13 @@ export class MessagesService {
     // A confirmed appointment is also a valid reason to start a private
     // doctor-patient conversation, even when it was booked directly and has
     // no medical need/proposal attached.
-    const appointmentsSnapshot = await firestore.collection('appointments').get();
+    const appointmentsSnapshot = doctorProfile
+      ? await firestore.collection('appointments')
+          .where('doctorProfileId', '==', doctorProfile.id).get()
+      : await firestore.collection('appointments')
+          .where('patientProfileId', '==', (await firestore.collection('patientProfiles')
+            .where('userId', '==', userId).limit(1).get()).docs[0]?.id ?? '__no_patient_profile__')
+          .get();
     const confirmedAppointments = appointmentsSnapshot.docs
       .map((document) => ({
         id: document.id,
