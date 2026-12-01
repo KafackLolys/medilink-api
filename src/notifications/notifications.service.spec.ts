@@ -165,7 +165,7 @@ describe('NotificationsService', () => {
       ],
     });
 
-    await service.publish({
+    await service.deliver({
       userId: 'patient-uid',
       type: NotificationType.NEW_MESSAGE,
       title: 'Nouveau message',
@@ -211,7 +211,7 @@ describe('NotificationsService', () => {
     });
     triggerNovu.mockRejectedValueOnce(new Error('Novu trigger unavailable'));
 
-    await service.publish({
+    await service.deliver({
       userId: 'patient-uid',
       type: NotificationType.NEW_MESSAGE,
       title: 'Nouveau message',
@@ -246,7 +246,7 @@ describe('NotificationsService', () => {
       ],
     });
 
-    await service.publish({
+    await service.deliver({
       userId: 'patient-uid',
       type: NotificationType.NEW_MESSAGE,
       title: 'Nouveau message',
