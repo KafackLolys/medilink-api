@@ -115,8 +115,10 @@ export class MessagesService {
   ): Promise<{ items: ConversationListItem[] }> {
     const contexts = await this.findConversationContexts(firebaseUser.uid);
     const firestore = this.firebase.getFirestore();
-    const items = await Promise.all(
-      contexts.map(async (context) => {
+    // Each conversation triggers two PostgreSQL-backed adapter reads.
+    // Bound fan-out so a user with many conversations cannot burst dozens of
+    // concurrent queries from one serverless invocation.
+    const items = await mapWithConcurrency(contexts, 4, async (context) => {
         const messages = firestore
           .collection('conversations')
           .doc(context.id)
@@ -145,8 +147,7 @@ export class MessagesService {
           unreadCount,
           interactionAt: context.interactionAt,
         };
-      }),
-    );
+    });
 
     return {
       items: items
