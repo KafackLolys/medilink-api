@@ -6,6 +6,12 @@ import { NovuService } from './novu.service';
 
 describe('NotificationsService', () => {
   const createNotification = jest.fn();
+  const createOutbox = jest.fn();
+  const outboxExists = jest.fn().mockReturnValue(false);
+  const transactionCreate = jest.fn((reference: { collection: string }, data: unknown) => {
+    if (reference.collection === 'notifications') createNotification(data);
+    if (reference.collection === 'notificationOutbox') createOutbox(data);
+  });
   const getNotification = jest.fn();
   const updateNotification = jest.fn();
   const sendEachForMulticast = jest.fn();
@@ -16,6 +22,7 @@ describe('NotificationsService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    outboxExists.mockReturnValue(false);
     syncNovuTokens.mockResolvedValue(undefined);
     triggerNovu.mockResolvedValue(undefined);
     getDevices.mockResolvedValue({
@@ -30,21 +37,28 @@ describe('NotificationsService', () => {
       responses: [{ success: true }, { success: true }],
     });
     const firestore = {
-      collection: (name: string) => {
-        if (name === 'notifications') {
-          return {
-            doc: () => ({
-              create: createNotification,
-              get: getNotification,
-              update: updateNotification,
-            }),
-            where: () => ({ get: jest.fn().mockResolvedValue({ docs: [] }) }),
-          };
-        }
-        return {
-          where: () => ({ get: getDevices }),
-        };
-      },
+      collection: (name: string) => ({
+        doc: () => ({
+          collection: name,
+          create: createNotification,
+          get: getNotification,
+          update: updateNotification,
+        }),
+        where: () => ({
+          get: name === 'notifications'
+            ? jest.fn().mockResolvedValue({ docs: [] })
+            : getDevices(),
+        }),
+      }),
+      runTransaction: async (callback: (transaction: {
+        get: (reference: { collection: string }) => Promise<{ exists: boolean }>;
+        create: typeof transactionCreate;
+      }) => Promise<unknown>) => callback({
+        get: async (reference) => ({
+          exists: reference.collection === 'notificationOutbox' && outboxExists(),
+        }),
+        create: transactionCreate,
+      }),
     };
     service = new NotificationsService(
       {
@@ -58,8 +72,41 @@ describe('NotificationsService', () => {
     );
   });
 
-  it('stores the internal notification and sends it to all registered devices', async () => {
+  it('persists a notification outbox job without delivering it inline', async () => {
     await service.publish({
+      userId: 'patient-uid',
+      type: NotificationType.PROPOSAL_RECEIVED,
+      title: 'Nouvelle proposition',
+      body: 'Un médecin a répondu à votre demande.',
+      idempotencyKey: 'proposal:proposal-123',
+    });
+
+    expect(createOutbox).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'pending',
+      attempts: 0,
+      notification: expect.objectContaining({
+        userId: 'patient-uid',
+        idempotencyKey: 'proposal:proposal-123',
+      }),
+    }));
+    expect(triggerNovu).not.toHaveBeenCalled();
+    expect(sendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  it('does not enqueue an idempotent notification twice', async () => {
+    outboxExists.mockReturnValue(true);
+    await service.publish({
+      userId: 'patient-uid',
+      type: NotificationType.PROPOSAL_RECEIVED,
+      title: 'Nouvelle proposition',
+      body: 'Un médecin a répondu à votre demande.',
+      idempotencyKey: 'proposal:proposal-123',
+    });
+    expect(createOutbox).not.toHaveBeenCalled();
+  });
+
+  it('stores the internal notification and sends it to all registered devices', async () => {
+    await service.deliver({
       userId: 'patient-uid',
       type: NotificationType.PROPOSAL_RECEIVED,
       title: 'Nouvelle proposition',
