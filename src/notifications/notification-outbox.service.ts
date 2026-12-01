@@ -32,9 +32,12 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     this.running = true;
     try {
       const firestore = this.firebase.getFirestore();
-      const snapshot = await firestore.collection('notificationOutbox').get();
+      const [pendingSnapshot, processingSnapshot] = await Promise.all([
+        firestore.collection('notificationOutbox').where('status', '==', 'pending').limit(100).get(),
+        firestore.collection('notificationOutbox').where('status', '==', 'processing').limit(100).get(),
+      ]);
       const now = Date.now();
-      const candidates = snapshot.docs
+      const candidates = [...pendingSnapshot.docs, ...processingSnapshot.docs]
         .filter((doc) => {
           const data = doc.data();
           const due = data.nextAttemptAt?.toDate?.()?.getTime?.() ?? 0;
