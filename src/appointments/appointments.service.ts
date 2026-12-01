@@ -306,6 +306,7 @@ export class AppointmentsService {
         title: 'Nouvelle demande de rendez-vous',
         body: 'Un patient vous a envoyé une demande de rendez-vous.',
         targetUrl: '/medecin/rendez-vous',
+        idempotencyKey: `appointment-created:${appointment.id}`,
       });
     } catch (error) {
       this.logger.error(
@@ -622,6 +623,7 @@ export class AppointmentsService {
         title: 'Votre rendez-vous a été mis à jour',
         body: `Le statut de votre rendez-vous est passé à "${status}".`,
         targetUrl: '/patient/rendez-vous',
+        idempotencyKey: `appointment-status:${id}:${status}`,
       });
     } catch {
       // Ne pas faire échouer la mise à jour si la notification échoue.
