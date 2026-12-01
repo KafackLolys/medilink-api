@@ -404,11 +404,14 @@ export class NotificationsService {
       createdAt: now,
       updatedAt: now,
     };
-    await this.firebase
+    const notificationRef = this.firebase
       .getFirestore()
       .collection('notifications')
-      .doc(id)
-      .set(record, { merge: true });
+      .doc(id);
+    await this.firebase.getFirestore().runTransaction(async (transaction) => {
+      const existing = await transaction.get(notificationRef);
+      if (!existing.exists) transaction.create(notificationRef, record);
+    });
 
     const devices = await this.firebase
       .getFirestore()
