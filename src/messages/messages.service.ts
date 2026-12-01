@@ -14,6 +14,8 @@ import {
   DoctorVerificationStatus,
   NotificationType,
   ProposalStatus,
+  type Appointment,
+  type PatientProfile,
   type DoctorProfile,
   type DoctorProposal,
   type MedicalNeed,
@@ -551,6 +553,79 @@ export class MessagesService {
         contexts.set(id, context);
       }
     });
+    // A confirmed appointment is also a valid reason to start a private
+    // doctor-patient conversation, even when it was booked directly and has
+    // no medical need/proposal attached.
+    const appointmentsSnapshot = doctorProfile
+      ? await firestore.collection('appointments')
+          .where('doctorProfileId', '==', doctorProfile.id).get()
+      : await firestore.collection('appointments')
+          .where('patientProfileId', '==', (await firestore.collection('patientProfiles')
+            .where('userId', '==', userId).limit(1).get()).docs[0]?.id ?? '__no_patient_profile__')
+          .get();
+    const confirmedAppointments = appointmentsSnapshot.docs
+      .map((document) => ({
+        id: document.id,
+        data: document.data() as Appointment,
+      }))
+      .filter(({ data }) =>
+        (data.status === 'confirmed' || data.status === 'completed') &&
+        (doctorProfile
+          ? data.doctorProfileId === doctorProfile.id
+          : true),
+      );
+
+    const patientProfilePromises = new Map<string, Promise<PatientProfile | null>>();
+    const loadPatientProfile = (id: string): Promise<PatientProfile | null> => {
+      let pending = patientProfilePromises.get(id);
+      if (!pending) {
+        pending = firestore.collection('patientProfiles').doc(id).get().then(
+          (snapshot) => snapshot.exists
+            ? ({ ...(snapshot.data() as PatientProfile), id: snapshot.id })
+            : null,
+        );
+        patientProfilePromises.set(id, pending);
+      }
+      return pending;
+    };
+
+    await mapWithConcurrency(confirmedAppointments, 8, async ({ id: appointmentId, data: appointment }) => {
+      const [patientProfile, resolvedDoctor] = await Promise.all([
+        loadPatientProfile(appointment.patientProfileId),
+        doctorProfile
+          ? Promise.resolve(doctorProfile)
+          : loadDoctor(appointment.doctorProfileId),
+      ]);
+      if (!patientProfile || patientProfile.userId === undefined) return;
+      if (user.role === AccountRole.PATIENT && patientProfile.userId !== userId) return;
+      if (user.role === AccountRole.DOCTOR && resolvedDoctor.userId !== userId) return;
+
+      const [patient, doctorUser] = await Promise.all([
+        loadUser(patientProfile.userId),
+        loadUser(resolvedDoctor.userId),
+      ]);
+      if (!patient || patient.role !== AccountRole.PATIENT ||
+          !doctorUser || doctorUser.role !== AccountRole.DOCTOR) return;
+
+      const id = conversationId(patientProfile.userId, resolvedDoctor.id);
+      const interactionAt = asDate(appointment.updatedAt) ??
+        asDate(appointment.createdAt) ?? new Date(0);
+      const context: ConversationContext = {
+        id,
+        doctorProfileId: resolvedDoctor.id,
+        doctorUserId: resolvedDoctor.userId,
+        patientUserId: patientProfile.userId,
+        peerName: resolvedDoctor.userId === userId ? userName(patient) : userName(doctorUser),
+        requestId: appointmentId,
+        requestTitle: 'Rendez-vous confirmé',
+        interactionAt,
+      };
+      const previous = contexts.get(id);
+      if (!previous || previous.interactionAt < interactionAt) {
+        contexts.set(id, context);
+      }
+    });
+
     return [...contexts.values()];
   }
 
