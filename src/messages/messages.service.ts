@@ -81,6 +81,26 @@ function userName(user: User): string {
   );
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        results[index] = await mapper(items[index], index);
+      }
+    }),
+  );
+  return results;
+}
+
 @Injectable()
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
@@ -394,85 +414,142 @@ export class MessagesService {
             .collection('medicalNeeds')
             .where('ownerUserId', '==', userId)
             .get();
-    const proposalsSnapshot =
-      user.role === AccountRole.DOCTOR
-        ? await firestore
-            .collection('doctorProposals')
-            .where('doctorProfileId', '==', doctorProfile!.id)
-            .get()
-        : null;
-    const proposalsByNeed = needsSnapshot
-      ? await Promise.all(
-          needsSnapshot.docs.map((need) =>
-            firestore
-              .collection('doctorProposals')
-              .where('needId', '==', need.id)
-              .get(),
-          ),
-        )
-      : null;
-    const documents = proposalsSnapshot
-      ? proposalsSnapshot.docs
-      : (proposalsByNeed ?? []).flatMap((snapshot) => snapshot.docs);
+    const patientNeeds = new Map(
+      (needsSnapshot?.docs ?? []).map((document) => [
+        document.id,
+        document.data() as MedicalNeed,
+      ]),
+    );
+
+    const proposals: Array<{ id: string; data: DoctorProposal }> = [];
+    if (user.role === AccountRole.DOCTOR) {
+      const snapshot = await firestore
+        .collection('doctorProposals')
+        .where('doctorProfileId', '==', doctorProfile!.id)
+        .get();
+      proposals.push(
+        ...snapshot.docs.map((document) => ({
+          id: document.id,
+          data: document.data() as DoctorProposal,
+        })),
+      );
+    } else {
+      // Fetch proposals for all of the patient's needs in batches instead of
+      // issuing one PostgreSQL query per need. The adapter currently evaluates
+      // Firestore-compatible filters after loading each collection, so batching
+      // materially reduces database round-trips.
+      const needIds = [...patientNeeds.keys()];
+      for (let offset = 0; offset < needIds.length; offset += 30) {
+        const needIdBatch = needIds.slice(offset, offset + 30);
+        const snapshot = await firestore
+          .collection('doctorProposals')
+          .where('needId', 'in', needIdBatch)
+          .get();
+        proposals.push(
+          ...snapshot.docs.map((document) => ({
+            id: document.id,
+            data: document.data() as DoctorProposal,
+          })),
+        );
+      }
+    }
 
     const contexts = new Map<string, ConversationContext>();
-    await Promise.all(
-      documents.map(async (document) => {
-        const proposal = document.data() as DoctorProposal;
-        if (!ACTIVE_PROPOSAL_STATUSES.has(proposal.status)) return;
-        const needSnapshot = await firestore
+    const userPromises = new Map<string, Promise<User | null>>();
+    const doctorPromises = new Map<string, Promise<DoctorProfile>>();
+    const needPromises = new Map<string, Promise<MedicalNeed | null>>();
+
+    const loadUser = (id: string): Promise<User | null> => {
+      let pending = userPromises.get(id);
+      if (!pending) {
+        pending = firestore
+          .collection('users')
+          .doc(id)
+          .get()
+          .then((snapshot) =>
+            snapshot.exists ? (snapshot.data() as User) : null,
+          );
+        userPromises.set(id, pending);
+      }
+      return pending;
+    };
+
+    const loadDoctor = (id: string): Promise<DoctorProfile> => {
+      let pending = doctorPromises.get(id);
+      if (!pending) {
+        pending = this.getDoctorProfile(id);
+        doctorPromises.set(id, pending);
+      }
+      return pending;
+    };
+
+    const loadNeed = (id: string): Promise<MedicalNeed | null> => {
+      const known = patientNeeds.get(id);
+      if (known) return Promise.resolve(known);
+      let pending = needPromises.get(id);
+      if (!pending) {
+        pending = firestore
           .collection('medicalNeeds')
-          .doc(proposal.needId)
-          .get();
-        if (!needSnapshot.exists) return;
-        const need = needSnapshot.data() as MedicalNeed;
-        if (
-          (user.role === AccountRole.PATIENT && need.ownerUserId !== userId) ||
-          (doctorProfile && proposal.doctorProfileId !== doctorProfile.id)
-        ) {
-          return;
-        }
-        const resolvedDoctor = doctorProfile
-          ? doctorProfile
-          : await this.getDoctorProfile(proposal.doctorProfileId);
-        const doctorSnapshot = await firestore
-          .collection('users')
-          .doc(resolvedDoctor.userId)
-          .get();
-        if (!doctorSnapshot.exists) return;
-        const doctorUser = doctorSnapshot.data() as User;
-        if (doctorUser.role !== AccountRole.DOCTOR) return;
-        const patientUserId = need.ownerUserId;
-        const patientSnapshot = await firestore
-          .collection('users')
-          .doc(patientUserId)
-          .get();
-        if (!patientSnapshot.exists) return;
-        const patient = patientSnapshot.data() as User;
-        if (patient.role !== AccountRole.PATIENT) return;
-        const doctorUserId = resolvedDoctor.userId;
-        const id = conversationId(patientUserId, resolvedDoctor.id);
-        const interactionAt =
-          asDate(proposal.updatedAt) ??
-          asDate(proposal.proposedAt) ??
-          new Date(0);
-        const context: ConversationContext = {
-          id,
-          doctorProfileId: resolvedDoctor.id,
-          doctorUserId,
-          patientUserId,
-          peerName:
-            doctorUserId === userId ? userName(patient) : userName(doctorUser),
-          requestId: need.id,
-          requestTitle: need.title,
-          interactionAt,
-        };
-        const previous = contexts.get(id);
-        if (!previous || previous.interactionAt < interactionAt) {
-          contexts.set(id, context);
-        }
-      }),
-    );
+          .doc(id)
+          .get()
+          .then((snapshot) =>
+            snapshot.exists ? (snapshot.data() as MedicalNeed) : null,
+          );
+        needPromises.set(id, pending);
+      }
+      return pending;
+    };
+
+    await mapWithConcurrency(proposals, 8, async ({ data: proposal }) => {
+      if (!ACTIVE_PROPOSAL_STATUSES.has(proposal.status)) return;
+
+      const need = await loadNeed(proposal.needId);
+      if (!need) return;
+      if (
+        (user.role === AccountRole.PATIENT && need.ownerUserId !== userId) ||
+        (doctorProfile && proposal.doctorProfileId !== doctorProfile.id)
+      ) {
+        return;
+      }
+
+      const resolvedDoctor = doctorProfile
+        ? doctorProfile
+        : await loadDoctor(proposal.doctorProfileId);
+      const [doctorUser, patient] = await Promise.all([
+        loadUser(resolvedDoctor.userId),
+        loadUser(need.ownerUserId),
+      ]);
+      if (
+        !doctorUser ||
+        doctorUser.role !== AccountRole.DOCTOR ||
+        !patient ||
+        patient.role !== AccountRole.PATIENT
+      ) {
+        return;
+      }
+
+      const doctorUserId = resolvedDoctor.userId;
+      const id = conversationId(need.ownerUserId, resolvedDoctor.id);
+      const interactionAt =
+        asDate(proposal.updatedAt) ??
+        asDate(proposal.proposedAt) ??
+        new Date(0);
+      const context: ConversationContext = {
+        id,
+        doctorProfileId: resolvedDoctor.id,
+        doctorUserId,
+        patientUserId: need.ownerUserId,
+        peerName:
+          doctorUserId === userId ? userName(patient) : userName(doctorUser),
+        requestId: need.id,
+        requestTitle: need.title,
+        interactionAt,
+      };
+      const previous = contexts.get(id);
+      if (!previous || previous.interactionAt < interactionAt) {
+        contexts.set(id, context);
+      }
+    });
     return [...contexts.values()];
   }
 
