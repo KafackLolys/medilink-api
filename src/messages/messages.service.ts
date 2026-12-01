@@ -119,34 +119,34 @@ export class MessagesService {
     // Bound fan-out so a user with many conversations cannot burst dozens of
     // concurrent queries from one serverless invocation.
     const items = await mapWithConcurrency(contexts, 4, async (context) => {
-        const messages = firestore
-          .collection('conversations')
-          .doc(context.id)
-          .collection('messages');
-        const [lastMessageSnapshot, receivedMessages] = await Promise.all([
-          messages.orderBy('sentAt', 'desc').limit(1).get(),
-          messages.where('receiverUserId', '==', firebaseUser.uid).get(),
-        ]);
-        const unreadCount = receivedMessages.docs.filter(
-          (document) => !document.data().readAt,
-        ).length;
-        const lastMessage = lastMessageSnapshot.docs[0]?.data();
-        const lastMessageAt = asDate(lastMessage?.sentAt);
-        return {
-          id: context.id,
-          peerUserId:
-            context.doctorUserId === firebaseUser.uid
-              ? context.patientUserId
-              : context.doctorUserId,
-          peerName: context.peerName,
-          requestId: context.requestId,
-          requestTitle: context.requestTitle,
-          preview:
-            typeof lastMessage?.body === 'string' ? lastMessage.body : '',
-          lastMessageAt: lastMessageAt?.toISOString() ?? null,
-          unreadCount,
-          interactionAt: context.interactionAt,
-        };
+      const messages = firestore
+        .collection('conversations')
+        .doc(context.id)
+        .collection('messages');
+      const [lastMessageSnapshot, receivedMessages] = await Promise.all([
+        messages.orderBy('sentAt', 'desc').limit(1).get(),
+        messages.where('receiverUserId', '==', firebaseUser.uid).get(),
+      ]);
+      const unreadCount = receivedMessages.docs.filter(
+        (document) => !document.data().readAt,
+      ).length;
+      const lastMessage = lastMessageSnapshot.docs[0]?.data();
+      const lastMessageAt = asDate(lastMessage?.sentAt);
+      return {
+        id: context.id,
+        peerUserId:
+          context.doctorUserId === firebaseUser.uid
+            ? context.patientUserId
+            : context.doctorUserId,
+        peerName: context.peerName,
+        requestId: context.requestId,
+        requestTitle: context.requestTitle,
+        preview:
+          typeof lastMessage?.body === 'string' ? lastMessage.body : '',
+        lastMessageAt: lastMessageAt?.toISOString() ?? null,
+        unreadCount,
+        interactionAt: context.interactionAt,
+      };
     });
 
     return {
