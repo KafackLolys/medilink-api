@@ -8,6 +8,8 @@ export interface NovuNotificationEvent {
   body: string;
   targetUrl: string | null;
   data?: Record<string, string>;
+  /** Icône de notification personnalisée (ex: ic_stat_message, ic_stat_proposal). */
+  icon?: string;
 }
 
 class NovuApiError extends Error {
@@ -233,6 +235,8 @@ export class NovuService {
           targetUrl: notification.targetUrl,
           // Keep url as a compatibility alias for existing web clients.
           url: notification.targetUrl,
+          // Optional custom icon for category-specific small icons on Android.
+          ...(notification.icon ? { icon: notification.icon } : {}),
           ...(notification.data ?? {}),
           // Preserve structured metadata for clients that prefer a nested object.
           data: notification.data ?? {},

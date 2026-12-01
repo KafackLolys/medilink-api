@@ -55,6 +55,8 @@ export interface PublishNotification {
   data?: Record<string, string>;
   /** User who caused the notification, when applicable. */
   senderUserId?: string;
+  /** Optional custom Android notification icon (e.g. ic_stat_message). */
+  icon?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -401,6 +403,7 @@ export class NotificationsService {
           body: notification.body,
           targetUrl: notification.targetUrl ?? null,
           data: notification.data,
+          icon: notification.icon,
         });
         novuAccepted = true;
       } catch (error) {
