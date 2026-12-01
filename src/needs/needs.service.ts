@@ -553,6 +553,7 @@ export class NeedsService {
         title: 'Nouvelle proposition',
         body: 'Un médecin a répondu à votre demande.',
         targetUrl: `/patient/demandes/${encodeURIComponent(needId)}`,
+        idempotencyKey: `proposal-received:${proposalRef.id}`,
       });
     } catch (error) {
       this.logger.error(
@@ -1043,6 +1044,7 @@ export class NeedsService {
         title: 'Votre proposition a été acceptée',
         body: 'Un patient a accepté votre proposition de consultation.',
         targetUrl: '/medecin/rendez-vous',
+        idempotencyKey: `proposal-accepted:${result.proposalId}`,
       });
     } catch (error) {
       this.logger.warn(

@@ -337,6 +337,7 @@ export class MessagesService {
             conversationId: context.id,
             messageId,
           },
+          idempotencyKey: `message:${messageId}`,
         });
       } catch (error) {
         this.logger.error(
