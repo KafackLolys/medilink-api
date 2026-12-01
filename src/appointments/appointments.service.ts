@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { AuthenticatedSupabaseUser } from '../auth/authenticated-request.interface';
 import { Timestamp } from 'firebase-admin/firestore';
+import { createHash } from 'node:crypto';
 import {
   AccountRole,
   AccountStatus,
@@ -34,6 +35,7 @@ export interface CreateAppointmentRequest {
 
 export interface PatientAppointmentView {
   id: string;
+  conversationId?: string | null;
   doctor: {
     id: string;
     name: string;
@@ -47,6 +49,12 @@ export interface PatientAppointmentView {
   fee: number;
   currency: string;
   reason: string | null;
+}
+
+function appointmentConversationId(patientUserId: string, doctorProfileId: string): string {
+  return createHash('sha256')
+    .update(`${patientUserId}:${doctorProfileId}`)
+    .digest('hex');
 }
 
 function asDate(value: Date | Timestamp): Date {
@@ -352,6 +360,9 @@ export class AppointmentsService {
         const user = userSnapshot.data() as User;
         return {
           id: document.id,
+          conversationId: ['confirmed', 'completed'].includes(appointment.status)
+            ? appointmentConversationId(firebaseUser.uid, appointment.doctorProfileId)
+            : null,
           doctor: {
             id: appointment.doctorProfileId,
             name:
@@ -530,6 +541,7 @@ export class AppointmentsService {
           : data.scheduledAt;
 
       let patient = 'Patient';
+      let patientUserId: string | null = null;
       let district: string | null = null;
       let mode = 'À domicile';
 
@@ -546,6 +558,7 @@ export class AppointmentsService {
             .get();
           if (userSnapshot.exists) {
             const user = userSnapshot.data() as User;
+            patientUserId = patientProfile.userId;
             patient = `${user.firstName} ${user.lastName}`.trim() || patient;
           }
           if (data.addressId) {
@@ -575,6 +588,9 @@ export class AppointmentsService {
 
       views.push({
         id: document.id,
+        conversationId: ['confirmed', 'completed'].includes(data.status) && patientUserId
+          ? appointmentConversationId(patientUserId, doctorProfileId)
+          : null,
         date: asLocalDateString(scheduledAt),
         time: asLocalTimeString(scheduledAt),
         patient,
@@ -666,6 +682,9 @@ export class AppointmentsService {
         const user = userSnapshot.data() as User;
         return {
           id: document.id,
+          conversationId: ['confirmed', 'completed'].includes(appointment.status)
+            ? appointmentConversationId(firebaseUser.uid, appointment.doctorProfileId)
+            : null,
           doctor: {
             id: appointment.doctorProfileId,
             name:
@@ -715,6 +734,7 @@ export class AppointmentsService {
           : data.scheduledAt;
 
       let patient = 'Patient';
+      let patientUserId: string | null = null;
       let district: string | null = null;
       let mode = 'À domicile';
 
@@ -731,6 +751,7 @@ export class AppointmentsService {
             .get();
           if (userSnapshot.exists) {
             const user = userSnapshot.data() as User;
+            patientUserId = patientProfile.userId;
             patient = `${user.firstName} ${user.lastName}`.trim() || patient;
           }
           if (data.addressId) {
@@ -760,6 +781,9 @@ export class AppointmentsService {
 
       views.push({
         id: document.id,
+        conversationId: ['confirmed', 'completed'].includes(data.status) && patientUserId
+          ? appointmentConversationId(patientUserId, doctorProfileId)
+          : null,
         date: asLocalDateString(scheduledAt),
         time: asLocalTimeString(scheduledAt),
         patient,
@@ -1213,6 +1237,7 @@ export class AppointmentsService {
 
 export interface DoctorAppointmentView {
   id: string;
+  conversationId?: string | null;
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   patient: string;
